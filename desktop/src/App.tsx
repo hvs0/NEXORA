@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { Shell, type Section } from './components/Shell';
 import { ClientsScreen } from './screens/ClientsScreen';
+import { LanScreen } from './screens/LanScreen';
 import { LoginScreen } from './screens/LoginScreen';
 import { PairingScreen } from './screens/PairingScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
@@ -33,6 +34,7 @@ function Root() {
       {section === 'pairing' && <PairingScreen />}
       {section === 'devices' && <ClientsScreen />}
       {section === 'transfers' && <TransfersScreen />}
+      {section === 'local' && <LanScreen />}
       {section === 'settings' && <SettingsScreen />}
     </Shell>
   );

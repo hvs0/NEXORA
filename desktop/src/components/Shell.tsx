@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
 import { Button } from './ui';
 
-export type Section = 'pairing' | 'devices' | 'transfers' | 'settings';
+export type Section = 'pairing' | 'devices' | 'transfers' | 'local' | 'settings';
 
 const ITEMS: { id: Section; label: string }[] = [
   { id: 'pairing', label: 'Pair a phone' },
   { id: 'devices', label: 'Paired devices' },
   { id: 'transfers', label: 'Transfers' },
+  { id: 'local', label: 'Local network' },
   { id: 'settings', label: 'Settings' },
 ];
 
