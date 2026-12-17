@@ -771,3 +771,14 @@ async fn paired_devices_and_device_id_survive_a_restart() {
     let stored = std::fs::read_to_string(dir.path().join("lan").join("devices.json")).unwrap();
     assert!(!stored.contains(&token), "the device token must not be stored in plain text");
 }
+
+/// Cross-language vector: the Android client (LanProtocolTest.proofMatchesTheRustImplementationVector) checks the same value.
+/// Computed independently with Python `hmac` over the same message format.
+#[test]
+fn proof_matches_reference_vector() {
+    let secret: Vec<u8> = (0u8..32).collect();
+    assert_eq!(
+        compute_proof(&secret, "phone-aaaa-0001", &"ab".repeat(32)),
+        "7b11f3e96e5e64b1bc5f05d27a172854621bd7815b3eaebd33d209cfe6560c5d"
+    );
+}

@@ -1,6 +1,6 @@
 # Local Offline Mode (LAN transfer)
 
-**Status: planned. Not implemented.** There is no LAN server, LAN client, discovery, offline pairing or Wi-Fi Direct code in the repository today. Everything that exists goes through the NEXORA backend over the internet. This document is the design the next milestone will build against.
+**Status: partly implemented.** The Windows LAN server (discovery, QR pairing with fingerprint pinning, token-authenticated chunked transfer with resume) is in `desktop/src-tauri/src/lan/`, with 49 loopback tests passing. The Android protocol client is in `mobile-android/app/src/main/java/com/nexora/mobile/lan/`, with 36 JVM tests passing. **Not done:** Android UI and foreground service for LAN transfer, desktop pairing screen, Windows Firewall rule, and any physical-device or real-network test. Wire format and known limitations are in `docs/LAN_PROTOCOL.md`; this file is the design rationale. Wi-Fi Direct is not implemented.
 
 ## Goal
 
@@ -11,7 +11,7 @@ A phone and a laptop on the same local network (or connected directly) pair and 
 | Path | Needs internet | Needs backend | Status |
 |---|---|---|---|
 | **Server-mediated transfer** (today) | yes | yes | implemented, tested in CI |
-| **Local LAN transfer** (this design) | no | no | planned |
+| **Local LAN transfer** (this design) | no | no | desktop server and Android protocol client implemented; device tests not run |
 
 The apps must show which path a transfer uses. A server-mediated transfer must never be labelled as local.
 
@@ -94,7 +94,7 @@ Wi-Fi Direct gives a direct link when no shared network exists. Android supports
 | Corrupted or altered file | SHA-256 over the whole file before promotion |
 | Brute-forcing pairing | Rate limit and single-use secret |
 
-The LAN server must not accept traffic from the internet. It binds to private-network interfaces only, and the desktop app asks the user to allow the firewall rule.
+The LAN server must not accept traffic from the internet. **Design intent:** bind to private-network interfaces only and have the desktop app prompt for the firewall rule. **Current implementation:** the server listens on `0.0.0.0:47823` and does not yet filter by interface, and no firewall rule is added automatically. Every request still needs a device token, but this is a known gap; see `docs/LAN_PROTOCOL.md`.
 
 ## 9. Known limits
 

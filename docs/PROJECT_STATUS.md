@@ -75,7 +75,7 @@ No test in the repository exercises a physical phone, a real LAN, or Wi-Fi Direc
 
 ## Not implemented
 
-- LAN / offline transfer between phone and laptop (no discovery, no LAN server, no client). See `docs/LOCAL_OFFLINE_MODE.md`.
+- LAN / offline transfer between phone and laptop: desktop server and Android protocol client are implemented and unit-tested; Android UI, desktop pairing screen, firewall rule and device tests are not done. See `docs/LAN_PROTOCOL.md` and `docs/LOCAL_OFFLINE_MODE.md`.
 - Wi-Fi Direct and BLE (no code).
 - Local network discovery (no mDNS or NSD code).
 - Android notification mirroring to Windows, notification dismissal sync, incoming-call alerts, call actions.
@@ -102,7 +102,7 @@ No test in the repository exercises a physical phone, a real LAN, or Wi-Fi Direc
 
 ## Next milestones
 
-1. **Local LAN transfer prototype (highest priority):** Windows LAN server with discovery and token-authenticated chunk upload, plus Android client. Start with loopback tests, then a two-device test.
+1. **Local LAN transfer (highest priority):** the server and protocol client are in place. Next: Android pairing and transfer screens with a foreground service, a desktop pairing screen, binding the server to private interfaces only, and then the two-device test in `docs/PHYSICAL_DEVICE_TESTING.md`.
 2. Document and enable branch protection on `main` and `develop` (now possible on the public repository).
 3. Build and smoke-test the Windows installer (`npm run tauri build`).
 4. Realtime transfer events from the transfers module.

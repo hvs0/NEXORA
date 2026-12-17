@@ -10,7 +10,7 @@ Each result lists the command and its exit code, or says it was not run. Agent-r
 - **Fixed in this session:** the web Transfers page's 401 (cause: the transfer routes accepted only client credentials and skipped JWT validation); two Rust test failures that exposed a real Windows path-handling gap (`C:evil.exe` was accepted as a file name).
 - **Agent-reported only:** Android build (`assembleDebug`) and 29 JVM unit tests. The APK exists. I did not re-run Gradle.
 - **Not verified:** any runtime behaviour of the desktop or Android apps (GUI, tray, keychain, camera, SAF, foreground service); the Tauri bundle; pairing or transfer between real devices.
-- **Not implemented:** LAN/offline direct transfer, realtime transfer events, server-side notification mirroring, Docker Compose.
+- **Partly implemented:** LAN/offline direct transfer (desktop server and Android protocol client, unit-tested; no UI or device test yet). **Not implemented:** realtime transfer events, server-side notification mirroring, Docker Compose.
 
 ## 2. Root cause of the Transfers 401 (traced)
 
@@ -149,7 +149,7 @@ Both Rust fixes were tested: the test that failed now passes, and all 15 tests p
 - Docker Compose (not written).
 
 **Not implemented (outstanding, not claimed)**
-- LAN/offline direct transfer.
+- LAN/offline direct transfer: protocol implemented and unit-tested on both sides; UI and device tests outstanding.
 - Realtime `transfer:*` events (the gateway exists; nothing emits).
 - Server-side notification mirroring.
 
