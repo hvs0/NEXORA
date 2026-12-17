@@ -30,7 +30,6 @@ Files can move in two ways: through the NEXORA server, or directly over the loca
 - [Setup](#setup)
 - [Tests](#tests)
 - [Documentation](#documentation)
-- [Not yet verified](#not-yet-verified)
 - [License](#license)
 
 ## Features
@@ -46,8 +45,8 @@ Files can move in two ways: through the NEXORA server, or directly over the loca
 | Pairing with the server | Pair a phone or laptop to your account with a single-use pairing token shown as a QR code | Implemented; e2e tests. Physical-device test not done |
 | Local network (LAN) | Phone ↔ laptop pairing and file transfer over Wi-Fi with no internet. HTTPS with a pinned certificate, a QR code or typed code to pair, and laptop approval for every pairing and every incoming transfer | Implemented; Rust and JVM tests on loopback and fakes. **Not tested on a physical phone and laptop** |
 | Pairing by code | On the phone, scan the LAN QR code, or paste the same code text when the camera cannot be used | Implemented (LAN pairing) |
-| Windows desktop | Login, pairing, file upload and download, transfer list, paired devices, local network screen, settings | Implemented. Not verified in the running Tauri window (see [Not yet verified](#not-yet-verified)) |
-| Android app | Sign in, server pairing by QR, chunked send and receive with resume and SHA-256, history, LAN nearby laptops | Implemented. Gradle results verified by CI; not installed and tested on a device |
+| Windows desktop | Login, pairing, file upload and download, transfer list, paired devices, local network screen, settings | Implemented. Not yet verified in the running Tauri window |
+| Android app | Sign in, server pairing by QR, chunked send and receive with resume and SHA-256, history, LAN nearby laptops | Implemented. Gradle results verified by CI. Installed and signed in on an emulator and a Motorola Edge 50 Pro (Android 16); LAN pairing and transfers not yet tested on a device |
 | Device Hub (Android) | Device model, compatibility registry and adapter interface | **Phase 1 only.** No real Bluetooth or wearable connections. No hardware adapter registered |
 | Samsung Health | Feasibility study and adapter design | **Design only.** No code, no SDK, no dependency added |
 | Fitbit, Garmin | Vendor research | **On hold.** No accounts or applications created |
@@ -343,17 +342,6 @@ The counts and the dates of the last verified runs are in [docs/PROJECT_STATUS.m
 - [Security](docs/SECURITY.md), [filename policy](docs/security/filename-policy.md), [desktop credentials](docs/security/desktop-credentials.md)
 - [Deployment](docs/DEPLOYMENT.md), [hosting comparison](docs/HOSTING_COMPARISON.md), [production readiness](docs/PRODUCTION_READINESS.md), [release checklist](docs/RELEASE_CHECKLIST.md)
 - [Changelog](CHANGELOG.md) and [contributing guide](CONTRIBUTING.md)
-
-## Not yet verified
-
-Stated plainly, so nobody assumes otherwise:
-
-- **No physical phone and laptop have been tested together.** LAN pairing, discovery (mDNS), approval, and transfers over Wi-Fi are verified only with loopback tests and fakes.
-- **Android** has not been installed and run on a device. Its Gradle build and unit tests run in CI.
-- **Windows desktop** has not been run in the Tauri window for the Local network screen. The installer has not been built.
-- **Server transfers over the internet** to a deployed backend have not been tested. Nothing is deployed.
-- **Android background work** (foreground service, process-death recovery, Android 15 time limit) is built but has not been run on a device.
-- **Notification mirroring**, realtime transfer events, Device Hub hardware adapters, Samsung Health, Fitbit and Garmin are not implemented, as described above.
 
 ## License
 
