@@ -40,6 +40,20 @@ No model, manufacturer or Android skin is claimed as compatible.
 | Health metrics from a real device | not implemented | not implemented | no hardware adapter |
 | Audio controls | not implemented | not implemented | no device protocol |
 
+## Universal Device Hub: recorded compatibility (Phase 1)
+
+Source of truth in code: `mobile-android/app/src/main/java/com/nexora/mobile/devicehub/CompatibilityData.kt`. Any row not listed is UNSUPPORTED.
+
+| Feature | Platform | Status | Test status | Protocol / SDK |
+|---|---|---|---|---|
+| LAN file transfer | Android (any manufacturer) | SUPPORTED | Unit tested | NEXORA LAN protocol v1, HTTPS, pinned fingerprint |
+| LAN file transfer | Windows | SUPPORTED | Unit tested | NEXORA LAN protocol v1 (Rust) |
+| Bluetooth battery, GATT battery service, media controls, Health Connect, Windows Bluetooth | all | UNSUPPORTED | Not tested | Planned in Phases 2–6 |
+| AirPods battery and controls | Android | UNSUPPORTED | Not tested | No public Android API is used. Apple integration is iOS and macOS only |
+| Apple Watch | Android | UNSUPPORTED | Not tested | Apple Watch pairs only with an iPhone |
+
+No row has been physically tested. Bluetooth hardware has not been tested by anyone on this project.
+
 ## Physical test matrix to complete
 
 For each combination, record the device model, OS build, app version, date and result in `docs/TESTING.md`.
