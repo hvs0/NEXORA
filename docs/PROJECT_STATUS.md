@@ -101,6 +101,8 @@ No test in the repository exercises a physical phone, a real Wi-Fi network, or W
 | Adapter contract and hub (discovery, connect, disconnect, battery, error isolation) | implemented, unit tested with fakes. **No hardware adapter is registered yet** |
 | Bluetooth classic, BLE, GATT, A2DP, HFP, AVRCP, Health Connect, Windows Bluetooth | **not implemented** (Phases 2, 3, 4, 6) |
 | Vendor SDKs (Samsung, Fitbit, Garmin) | investigation complete, see `docs/VENDOR_API_COMPARISON.md`. **No accounts created, no applications registered, no integration built.** Recommendations await your decision |
+| Samsung Health Data SDK feasibility | study complete from official docs (`docs/VENDOR_API_COMPARISON.md` section 2A). **Verified from docs:** developer mode without registration, Android 10+, Samsung Health 6.30.2+, sleep and heart-rate reads, aggregate steps. **Unverified:** timestamps and offset fields, Galaxy Watch model list, sync behaviour, SDK licence, whether a Samsung account is needed. **Not tested:** everything on hardware (no phone with Samsung Health, no Galaxy Watch, SDK not downloaded). PoC not started, pending approval of the SDK download and hardware |
+| Fitbit and Garmin | on hold. No accounts, no applications, no registrations. Documentation of questions and requirements in `docs/VENDOR_API_COMPARISON.md` sections 2C and 2D |
 | Vendor findings that change the plan | (1) The legacy Fitbit Web API was turned off on 2 Nov 2026 per Google; any Fitbit work must use the Google Health API with restricted-scope review. (2) Garmin application status is conflicting and unverified. (3) Samsung partner-approval criteria are not stated |
 | Physical Bluetooth testing | none done |
 

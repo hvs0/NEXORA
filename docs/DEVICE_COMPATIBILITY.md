@@ -49,6 +49,8 @@ Source of truth in code: `mobile-android/app/src/main/java/com/nexora/mobile/dev
 | LAN file transfer | Android (any manufacturer) | SUPPORTED | Unit tested | NEXORA LAN protocol v1, HTTPS, pinned fingerprint |
 | LAN file transfer | Windows | SUPPORTED | Unit tested | NEXORA LAN protocol v1 (Rust) |
 | Bluetooth battery, GATT battery service, media controls, Health Connect, Windows Bluetooth | all | UNSUPPORTED | Not tested | Planned in Phases 2–6 |
+| Samsung Health historical steps, sleep, heart rate | Android phone with Samsung Health 6.30.2+ | UNSUPPORTED (not implemented) | Not tested | Samsung Health Data SDK, developer mode only. Feasibility study done, see `docs/VENDOR_API_COMPARISON.md` section 2A. No phone, watch or SDK file available |
+| Samsung Galaxy Watch continuous sensors | Galaxy Watch4+ | UNSUPPORTED (not implemented) | Not tested | Samsung Health Sensor SDK. Not in scope yet |
 | AirPods battery and controls | Android | UNSUPPORTED | Not tested | No public Android API is used. Apple integration is iOS and macOS only |
 | Apple Watch | Android | UNSUPPORTED | Not tested | Apple Watch pairs only with an iPhone |
 
