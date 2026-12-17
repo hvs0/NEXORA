@@ -6,6 +6,8 @@ use keyring::Entry;
 const SERVICE: &str = "app.nexora.desktop";
 const USER_REFRESH: &str = "user-refresh-token";
 const CLIENT_CREDENTIAL: &str = "client-credential";
+const LAN_CERT: &str = "lan-tls-cert";
+const LAN_KEY: &str = "lan-tls-key";
 
 fn entry(name: &str) -> AppResult<Entry> {
     Entry::new(SERVICE, name).map_err(|e| AppError::Keychain(e.to_string()))
@@ -49,4 +51,17 @@ pub fn load_client_credential() -> AppResult<Option<String>> {
 }
 pub fn clear_client_credential() -> AppResult<()> {
     delete(CLIENT_CREDENTIAL)
+}
+
+/// The LAN server's certificate and private key. Both are PEM text. The key never leaves Credential Manager.
+pub fn load_lan_identity() -> AppResult<Option<(String, String)>> {
+    match (read(LAN_CERT)?, read(LAN_KEY)?) {
+        (Some(cert), Some(key)) => Ok(Some((cert, key))),
+        _ => Ok(None),
+    }
+}
+
+pub fn store_lan_identity(cert_pem: &str, key_pem: &str) -> AppResult<()> {
+    write(LAN_CERT, cert_pem)?;
+    write(LAN_KEY, key_pem)
 }
