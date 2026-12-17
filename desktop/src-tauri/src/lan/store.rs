@@ -25,10 +25,17 @@ pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum TransferState {
+    /// Waiting for the laptop user to accept or decline. No bytes are accepted yet.
+    Pending,
     Active,
     Completed,
     Cancelled,
+    /// The laptop user declined, or the request was not answered in time.
+    Declined,
 }
+
+/// How long an unanswered transfer request stays open before it is declined automatically.
+pub const APPROVAL_TTL_SECS: u64 = 300;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -84,6 +91,45 @@ pub struct AppendOutcome {
     pub complete: bool,
 }
 
+/// A transfer as the desktop UI shows it: state, names and bytes received so far.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct IncomingSnapshot {
+    pub id: String,
+    pub device_id: String,
+    pub state: TransferState,
+    pub created: u64,
+    pub files: Vec<IncomingFileSnapshot>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct IncomingFileSnapshot {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    pub bytes_received: u64,
+    pub saved_as: Option<String>,
+}
+
+/// An offer as the desktop UI shows it. The laptop's own paths are not included.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OfferSnapshot {
+    pub id: String,
+    pub device_id: String,
+    pub cancelled: bool,
+    pub files: Vec<OfferFileSnapshot>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OfferFileSnapshot {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+}
+
 #[derive(Default)]
 struct Inner {
     incoming: HashMap<String, IncomingTransfer>,
@@ -125,6 +171,13 @@ impl Store {
         self.transfer_dir(transfer_id).join(format!("{index}.part"))
     }
 
+    /// Ends a transfer: removes its partial bytes and keeps a manifest for history.
+    /// The manifest holds names, sizes and states only, never tokens or paths.
+    fn finish(&self, t: &IncomingTransfer) -> LanResult<()> {
+        let _ = std::fs::remove_dir_all(self.transfer_dir(&t.id));
+        self.persist(t)
+    }
+
     fn persist(&self, t: &IncomingTransfer) -> LanResult<()> {
         let dir = self.transfer_dir(&t.id);
         std::fs::create_dir_all(&dir).map_err(|_| LanError::Storage)?;
@@ -132,7 +185,9 @@ impl Store {
         std::fs::write(dir.join("manifest.json"), json).map_err(|_| LanError::Storage)
     }
 
-    /// Loads unfinished transfers after an application restart so they can resume.
+    /// Loads transfers after an application restart. Active ones resume; a request that was still
+    /// waiting for approval cannot be answered by anyone any more, so it is declined. Finished ones are
+    /// loaded for history. Returns how many transfers can still resume.
     pub async fn load_persisted(&self) -> LanResult<usize> {
         let mut inner = self.inner.lock().await;
         let entries = match std::fs::read_dir(&self.partial_root) {
@@ -140,19 +195,33 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(_) => return Err(LanError::Storage),
         };
-        let mut loaded = 0;
+        let mut resumable = 0;
         for entry in entries.flatten() {
             let manifest = entry.path().join("manifest.json");
-            if let Ok(bytes) = std::fs::read(&manifest) {
-                if let Ok(t) = serde_json::from_slice::<IncomingTransfer>(&bytes) {
-                    if t.state == TransferState::Active {
-                        inner.incoming.insert(t.id.clone(), t);
-                        loaded += 1;
-                    }
+            let Ok(bytes) = std::fs::read(&manifest) else { continue };
+            let Ok(mut t) = serde_json::from_slice::<IncomingTransfer>(&bytes) else { continue };
+            match t.state {
+                TransferState::Active => resumable += 1,
+                TransferState::Pending => {
+                    t.state = TransferState::Declined;
+                    self.finish(&t)?;
                 }
+                _ => {}
+            }
+            inner.incoming.insert(t.id.clone(), t);
+        }
+        Ok(resumable)
+    }
+
+    /// Declines pending requests that nobody answered within the approval window.
+    fn sweep_pending(&self, inner: &mut Inner) {
+        let now = now_secs();
+        for t in inner.incoming.values_mut() {
+            if t.state == TransferState::Pending && now.saturating_sub(t.created) >= APPROVAL_TTL_SECS {
+                t.state = TransferState::Declined;
+                let _ = self.finish(t);
             }
         }
-        Ok(loaded)
     }
 
     /// Accepts a new incoming transfer after validating every file spec.
@@ -181,11 +250,12 @@ impl Store {
         let transfer = IncomingTransfer {
             id: new_id(),
             device_id: device_id.to_string(),
-            state: TransferState::Active,
+            state: TransferState::Pending,
             files,
             created: now_secs(),
         };
         let mut inner = self.inner.lock().await;
+        self.sweep_pending(&mut inner);
         self.persist(&transfer)?;
         inner.incoming.insert(transfer.id.clone(), transfer.clone());
         Ok(transfer)
@@ -228,12 +298,16 @@ impl Store {
         bytes: &[u8],
     ) -> LanResult<AppendOutcome> {
         let mut inner = self.inner.lock().await;
+        self.sweep_pending(&mut inner);
         let t = match inner.incoming.get_mut(transfer_id) {
             Some(t) if t.device_id == device_id => t,
             _ => return Err(LanError::NotFound),
         };
-        if t.state != TransferState::Active {
-            return Err(LanError::BadRequest("transfer_not_active"));
+        match t.state {
+            TransferState::Active => {}
+            TransferState::Pending => return Err(LanError::AwaitingApproval),
+            TransferState::Declined => return Err(LanError::BadRequest("transfer_declined")),
+            _ => return Err(LanError::BadRequest("transfer_not_active")),
         }
         let idx = t.files.iter().position(|f| f.id == file_id).ok_or(LanError::NotFound)?;
         if t.files[idx].saved_as.is_some() {
@@ -287,7 +361,8 @@ impl Store {
         let all_done = t.files.iter().all(|f| f.saved_as.is_some());
         if all_done {
             t.state = TransferState::Completed;
-            let _ = std::fs::remove_dir_all(self.transfer_dir(transfer_id));
+            let snapshot = t.clone();
+            self.finish(&snapshot)?;
         } else {
             let snapshot = t.clone();
             self.persist(&snapshot)?;
@@ -336,8 +411,115 @@ impl Store {
             return Err(LanError::BadRequest("transfer_completed"));
         }
         t.state = TransferState::Cancelled;
-        let _ = std::fs::remove_dir_all(self.transfer_dir(transfer_id));
+        let snapshot = t.clone();
+        self.finish(&snapshot)?;
         Ok(())
+    }
+
+    /// Laptop-side cancel. Works on any device's transfer, because the decision belongs to the laptop user.
+    pub async fn cancel_local(&self, transfer_id: &str) -> LanResult<()> {
+        let mut inner = self.inner.lock().await;
+        let t = inner.incoming.get_mut(transfer_id).ok_or(LanError::NotFound)?;
+        if t.state == TransferState::Completed {
+            return Err(LanError::BadRequest("transfer_completed"));
+        }
+        t.state = TransferState::Cancelled;
+        let snapshot = t.clone();
+        self.finish(&snapshot)?;
+        Ok(())
+    }
+
+    /// Test-only: pretends a transfer was requested `secs` seconds ago, to test the approval window.
+    #[cfg(test)]
+    pub async fn backdate_for_test(&self, transfer_id: &str, secs: u64) {
+        let mut inner = self.inner.lock().await;
+        if let Some(t) = inner.incoming.get_mut(transfer_id) {
+            t.created = t.created.saturating_sub(secs);
+        }
+    }
+
+    /// The phone's view of one of its own transfers, so it can wait for approval.
+    pub async fn status(&self, device_id: &str, transfer_id: &str) -> LanResult<TransferState> {
+        let mut inner = self.inner.lock().await;
+        self.sweep_pending(&mut inner);
+        match inner.incoming.get(transfer_id) {
+            Some(t) if t.device_id == device_id => Ok(t.state),
+            _ => Err(LanError::NotFound),
+        }
+    }
+
+    /// Laptop-side decision on a pending transfer. Accepting starts it; declining removes any partial data.
+    pub async fn decide(&self, transfer_id: &str, accept: bool) -> LanResult<TransferState> {
+        let mut inner = self.inner.lock().await;
+        self.sweep_pending(&mut inner);
+        let t = inner.incoming.get_mut(transfer_id).ok_or(LanError::NotFound)?;
+        if t.state != TransferState::Pending {
+            return Err(LanError::BadRequest("transfer_not_pending"));
+        }
+        if accept {
+            t.state = TransferState::Active;
+            let snapshot = t.clone();
+            self.persist(&snapshot)?;
+        } else {
+            t.state = TransferState::Declined;
+            let snapshot = t.clone();
+            self.finish(&snapshot)?;
+        }
+        Ok(t.state)
+    }
+
+    /// All incoming transfers with byte counts read from disk, newest first.
+    pub async fn incoming_snapshot(&self) -> Vec<IncomingSnapshot> {
+        let mut inner = self.inner.lock().await;
+        self.sweep_pending(&mut inner);
+        let mut out = Vec::new();
+        for t in inner.incoming.values() {
+            let mut files = Vec::with_capacity(t.files.len());
+            for f in &t.files {
+                let bytes_received = if f.saved_as.is_some() {
+                    f.size
+                } else {
+                    std::fs::metadata(self.part_path(&t.id, f.index)).map(|m| m.len()).unwrap_or(0)
+                };
+                files.push(IncomingFileSnapshot {
+                    id: f.id.clone(),
+                    name: f.name.clone(),
+                    size: f.size,
+                    bytes_received,
+                    saved_as: f.saved_as.clone(),
+                });
+            }
+            out.push(IncomingSnapshot {
+                id: t.id.clone(),
+                device_id: t.device_id.clone(),
+                state: t.state,
+                created: t.created,
+                files,
+            });
+        }
+        out.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| a.id.cmp(&b.id)));
+        out
+    }
+
+    /// Offers for the laptop UI. Paths are never included.
+    pub async fn offers_snapshot(&self) -> Vec<OfferSnapshot> {
+        let inner = self.inner.lock().await;
+        let mut out: Vec<OfferSnapshot> = inner
+            .offers
+            .values()
+            .map(|o| OfferSnapshot {
+                id: o.id.clone(),
+                device_id: o.device_id.clone(),
+                cancelled: o.cancelled,
+                files: o
+                    .files
+                    .iter()
+                    .map(|f| OfferFileSnapshot { id: f.id.clone(), name: f.name.clone(), size: f.size })
+                    .collect(),
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out
     }
 
     // ---- outgoing offers (laptop -> phone) ----
@@ -393,12 +575,22 @@ impl Store {
         }
     }
 
+    /// Laptop-side cancel of an offer.
+    pub async fn cancel_offer_local(&self, offer_id: &str) -> LanResult<()> {
+        let mut inner = self.inner.lock().await;
+        let o = inner.offers.get_mut(offer_id).ok_or(LanError::NotFound)?;
+        o.cancelled = true;
+        Ok(())
+    }
+
     /// Cancels everything a revoked device could still reach.
     pub async fn revoke_device(&self, device_id: &str) {
         let mut inner = self.inner.lock().await;
-        for t in inner.incoming.values_mut().filter(|t| t.device_id == device_id && t.state == TransferState::Active) {
+        for t in inner.incoming.values_mut().filter(|t| {
+            t.device_id == device_id && matches!(t.state, TransferState::Active | TransferState::Pending)
+        }) {
             t.state = TransferState::Cancelled;
-            let _ = std::fs::remove_dir_all(self.partial_root.join(&t.id));
+            let _ = self.finish(t);
         }
         for o in inner.offers.values_mut().filter(|o| o.device_id == device_id) {
             o.cancelled = true;

@@ -13,6 +13,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -184,5 +185,134 @@ impl DeviceRegistry {
     /// Public view: never includes token material.
     pub fn list(&self) -> Vec<DeviceRecord> {
         self.devices.iter().map(|d| DeviceRecord { token_sha256: String::new(), ..d.clone() }).collect()
+    }
+}
+
+// ---------- pairing confirmation ----------
+//
+// A valid proof does not trust the phone by itself. It opens a request that the laptop user must
+// confirm (or decline) on screen. The device token is created at confirmation and handed to the phone
+// once, when the phone polls with the request id. The request id is 128 random bits that only the
+// proof-holder receives.
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingPairing {
+    pub request_id: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub requested_at: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PairOutcome {
+    Awaiting,
+    /// Confirmed. The token is present until the phone collects it.
+    Confirmed(Option<String>),
+    Declined,
+}
+
+#[derive(Clone, Debug)]
+struct PairRequest {
+    device_id: String,
+    device_name: String,
+    opened: Instant,
+    requested_at: u64,
+    outcome: PairOutcome,
+}
+
+/// What a phone sees when it polls its pairing request.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PairPoll {
+    Awaiting,
+    Paired { token: String },
+    Declined,
+    /// Unknown, expired, or the token was already collected.
+    Gone,
+}
+
+#[derive(Default)]
+pub struct PairRequests {
+    items: HashMap<String, PairRequest>,
+}
+
+fn request_expired(r: &PairRequest, now: Instant) -> bool {
+    now.duration_since(r.opened) >= PAIR_TTL
+}
+
+impl PairRequests {
+    /// Opens a request after a valid proof. Returns the id the phone will poll with.
+    pub fn open(&mut self, device_id: &str, device_name: &str, now: Instant) -> String {
+        // Expired requests are dropped so the map cannot grow without bound.
+        self.items.retain(|_, r| !request_expired(r, now));
+        let id = hex::encode(random_bytes::<16>());
+        self.items.insert(
+            id.clone(),
+            PairRequest {
+                device_id: device_id.to_string(),
+                device_name: device_name.to_string(),
+                opened: now,
+                requested_at: now_secs(),
+                outcome: PairOutcome::Awaiting,
+            },
+        );
+        id
+    }
+
+    pub fn pending(&self, now: Instant) -> Vec<PendingPairing> {
+        let mut out: Vec<PendingPairing> = self
+            .items
+            .iter()
+            .filter(|(_, r)| r.outcome == PairOutcome::Awaiting && !request_expired(r, now))
+            .map(|(id, r)| PendingPairing {
+                request_id: id.clone(),
+                device_id: r.device_id.clone(),
+                device_name: r.device_name.clone(),
+                requested_at: r.requested_at,
+            })
+            .collect();
+        out.sort_by_key(|p| p.requested_at);
+        out
+    }
+
+    /// Moves an awaiting request to confirming and returns the device it is for.
+    /// Only one caller can claim a request, so a double click cannot register the device twice.
+    pub fn claim_for_confirm(&mut self, id: &str, now: Instant) -> LanResult<(String, String)> {
+        let r = self.items.get_mut(id).ok_or(LanError::NotFound)?;
+        if request_expired(r, now) || r.outcome != PairOutcome::Awaiting {
+            return Err(LanError::PairingUnavailable);
+        }
+        r.outcome = PairOutcome::Confirmed(None);
+        Ok((r.device_id.clone(), r.device_name.clone()))
+    }
+
+    pub fn set_token(&mut self, id: &str, token: String) {
+        if let Some(r) = self.items.get_mut(id) {
+            r.outcome = PairOutcome::Confirmed(Some(token));
+        }
+    }
+
+    pub fn decline(&mut self, id: &str, now: Instant) -> LanResult<()> {
+        let r = self.items.get_mut(id).ok_or(LanError::NotFound)?;
+        if request_expired(r, now) || r.outcome != PairOutcome::Awaiting {
+            return Err(LanError::PairingUnavailable);
+        }
+        r.outcome = PairOutcome::Declined;
+        Ok(())
+    }
+
+    /// Reports the request state to the phone. The token leaves the server on the first successful poll.
+    pub fn poll(&mut self, id: &str, now: Instant) -> PairPoll {
+        let Some(r) = self.items.get_mut(id) else { return PairPoll::Gone };
+        let expired = request_expired(r, now);
+        match &mut r.outcome {
+            PairOutcome::Awaiting if expired => PairPoll::Gone,
+            PairOutcome::Awaiting => PairPoll::Awaiting,
+            PairOutcome::Declined => PairPoll::Declined,
+            PairOutcome::Confirmed(token) => match token.take() {
+                Some(t) => PairPoll::Paired { token: t },
+                None => PairPoll::Gone,
+            },
+        }
     }
 }

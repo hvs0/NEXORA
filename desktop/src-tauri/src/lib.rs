@@ -17,7 +17,12 @@ use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WindowEvent};
 use transfers::UploadOutcome;
-use lan::{identity, runtime::{self, LanService, LanStatus, PairingQr}, pairing::DeviceRecord, store::Offer};
+use lan::{
+    identity,
+    pairing::{DeviceRecord, PendingPairing},
+    runtime::{LanService, LanStatus, PairingQr},
+    store::{IncomingSnapshot, Offer, OfferSnapshot, TransferState},
+};
 
 pub struct AppState {
     settings_path: PathBuf,
@@ -85,8 +90,8 @@ impl From<Offer> for OfferView {
 }
 
 #[tauri::command]
-fn lan_status(lan: tauri::State<'_, LanState>) -> LanStatus {
-    lan.0.status()
+async fn lan_status(lan: tauri::State<'_, LanState>) -> AppResult<LanStatus> {
+    Ok(lan.0.status().await)
 }
 
 #[tauri::command]
@@ -95,14 +100,57 @@ async fn lan_start(lan: tauri::State<'_, LanState>) -> AppResult<LanStatus> {
 }
 
 #[tauri::command]
-fn lan_stop(lan: tauri::State<'_, LanState>) -> AppResult<LanStatus> {
-    lan.0.stop().map_err(lan_err)?;
-    Ok(lan.0.status())
+async fn lan_stop(lan: tauri::State<'_, LanState>) -> AppResult<LanStatus> {
+    lan.0.stop().await.map_err(lan_err)?;
+    Ok(lan.0.status().await)
 }
 
 #[tauri::command]
-fn lan_begin_pairing(lan: tauri::State<'_, LanState>) -> AppResult<PairingQr> {
-    lan.0.begin_pairing(&runtime::primary_lan_addresses()).map_err(lan_err)
+async fn lan_begin_pairing(lan: tauri::State<'_, LanState>) -> AppResult<PairingQr> {
+    lan.0.begin_pairing().await.map_err(lan_err)
+}
+
+/// Phones waiting for the laptop user to confirm a pairing.
+#[tauri::command]
+fn lan_pending_pairings(lan: tauri::State<'_, LanState>) -> AppResult<Vec<PendingPairing>> {
+    lan.0.pending_pairings().map_err(lan_err)
+}
+
+#[tauri::command]
+fn lan_confirm_pairing(lan: tauri::State<'_, LanState>, request_id: String) -> AppResult<String> {
+    lan.0.confirm_pairing(&request_id).map_err(lan_err)
+}
+
+#[tauri::command]
+fn lan_decline_pairing(lan: tauri::State<'_, LanState>, request_id: String) -> AppResult<()> {
+    lan.0.decline_pairing(&request_id).map_err(lan_err)
+}
+
+/// Incoming transfers: awaiting approval, in progress, and finished.
+#[tauri::command]
+async fn lan_transfers(lan: tauri::State<'_, LanState>) -> AppResult<Vec<IncomingSnapshot>> {
+    Ok(lan.0.transfers().await)
+}
+
+#[tauri::command]
+async fn lan_decide_transfer(lan: tauri::State<'_, LanState>, transfer_id: String, accept: bool) -> AppResult<TransferState> {
+    lan.0.decide_transfer(&transfer_id, accept).await.map_err(lan_err)
+}
+
+#[tauri::command]
+async fn lan_cancel_transfer(lan: tauri::State<'_, LanState>, transfer_id: String) -> AppResult<()> {
+    lan.0.cancel_transfer(&transfer_id).await.map_err(lan_err)
+}
+
+/// Whether the Windows Firewall rule for the LAN server exists. Read-only; creating it needs administrator rights.
+#[tauri::command]
+async fn lan_firewall_status() -> lan::runtime::FirewallStatus {
+    tauri::async_runtime::spawn_blocking(lan::runtime::firewall_status).await.unwrap_or_else(|_| lan::runtime::parse_firewall_output(false, ""))
+}
+
+#[tauri::command]
+async fn lan_offers(lan: tauri::State<'_, LanState>) -> AppResult<Vec<OfferSnapshot>> {
+    Ok(lan.0.offers().await)
 }
 
 #[tauri::command]
@@ -126,8 +174,8 @@ async fn lan_offer_files(lan: tauri::State<'_, LanState>, device_id: String, pat
 }
 
 #[tauri::command]
-async fn lan_cancel_offer(lan: tauri::State<'_, LanState>, device_id: String, offer_id: String) -> AppResult<()> {
-    lan.0.cancel_offer(&device_id, &offer_id).await.map_err(lan_err)
+async fn lan_cancel_offer(lan: tauri::State<'_, LanState>, offer_id: String) -> AppResult<()> {
+    lan.0.cancel_offer(&offer_id).await.map_err(lan_err)
 }
 
 // ---------- settings ----------
@@ -376,6 +424,14 @@ pub fn run() {
             lan_revoke_device,
             lan_offer_files,
             lan_cancel_offer,
+            lan_pending_pairings,
+            lan_confirm_pairing,
+            lan_decline_pairing,
+            lan_transfers,
+            lan_decide_transfer,
+            lan_cancel_transfer,
+            lan_offers,
+            lan_firewall_status,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NEXORA desktop");

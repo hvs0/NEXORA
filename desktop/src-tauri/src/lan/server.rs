@@ -3,14 +3,16 @@
 use crate::lan::{
     error::{LanError, LanResult},
     identity::Identity,
-    pairing::{DeviceRegistry, PairingState},
-    store::{FileSpec, Store, MAX_CHUNK_BYTES},
+    net,
+    pairing::{DeviceRegistry, PairPoll, PairRequests, PairingState},
+    store::{FileSpec, Store, TransferState, MAX_CHUNK_BYTES},
 };
 use axum::{
     body::Body,
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, Path, Query, Request, State},
     http::{header, HeaderMap, StatusCode},
-    response::Response,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{get, post, put},
     Json, Router,
 };
@@ -34,6 +36,7 @@ pub struct Shared {
     pub device_name: String,
     pub fingerprint: String,
     pub pairing: Mutex<PairingState>,
+    pub pair_requests: Mutex<PairRequests>,
     pub registry: Mutex<DeviceRegistry>,
     pub store: Store,
 }
@@ -63,17 +66,35 @@ fn authenticate(headers: &HeaderMap, shared: &Shared) -> LanResult<String> {
     }
 }
 
+/// Refuses any request whose peer address is not on the local network. A request without a known peer
+/// address is refused too: the server fails closed.
+async fn peer_guard(request: Request, next: Next) -> Response {
+    let local = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| net::is_local(c.0.ip()))
+        .unwrap_or(false);
+    if local {
+        next.run(request).await
+    } else {
+        LanError::PeerNotLocal.into_response()
+    }
+}
+
 pub fn router(shared: SharedRef) -> Router {
     Router::new()
         .route(&format!("{BASE}/info"), get(info))
         .route(&format!("{BASE}/pair"), post(pair))
+        .route(&format!("{BASE}/pair/:rid"), get(pair_poll))
         .route(&format!("{BASE}/transfers"), post(create_transfer))
+        .route(&format!("{BASE}/transfers/:tid"), get(transfer_status))
         .route(&format!("{BASE}/transfers/:tid/files/:fid/offset"), get(get_offset))
         .route(&format!("{BASE}/transfers/:tid/files/:fid/chunks"), put(put_chunk))
         .route(&format!("{BASE}/transfers/:tid/cancel"), post(cancel_transfer))
         .route(&format!("{BASE}/offers"), get(list_offers))
         .route(&format!("{BASE}/offers/:oid/files/:fid/content"), get(offer_content))
         .route(&format!("{BASE}/offers/:oid/cancel"), post(cancel_offer))
+        .layer(middleware::from_fn(peer_guard))
         .with_state(shared)
 }
 
@@ -109,16 +130,39 @@ async fn pair(State(s): State<SharedRef>, Json(body): Json<PairBody>) -> LanResu
         let mut pairing = s.pairing.lock().map_err(|_| LanError::Storage)?;
         pairing.redeem(&body.device_id, &s.fingerprint, &body.proof, Instant::now())?;
     }
-    let token = s
-        .registry
+    // A valid proof does not trust the device yet: the laptop user must confirm it on screen first.
+    let request_id = s
+        .pair_requests
         .lock()
         .map_err(|_| LanError::Storage)?
-        .register(&body.device_id, name)?;
-    // The token is returned once, over the pinned TLS connection, and is not stored in plain text.
+        .open(&body.device_id, name, Instant::now());
     Ok((
-        StatusCode::CREATED,
-        Json(json!({ "token": token, "deviceId": s.device_id, "name": s.device_name, "fingerprint": s.fingerprint })),
+        StatusCode::ACCEPTED,
+        Json(json!({ "requestId": request_id, "status": "awaiting_confirmation" })),
     ))
+}
+
+/// The phone polls its pairing request. The token is handed over once, after the laptop user confirms.
+async fn pair_poll(State(s): State<SharedRef>, Path(rid): Path<String>) -> LanResult<(StatusCode, Json<Value>)> {
+    if !valid_id(&rid) {
+        return Err(LanError::NotFound);
+    }
+    let outcome = s.pair_requests.lock().map_err(|_| LanError::Storage)?.poll(&rid, Instant::now());
+    match outcome {
+        PairPoll::Awaiting => Ok((StatusCode::ACCEPTED, Json(json!({ "status": "awaiting_confirmation" })))),
+        PairPoll::Declined => Err(LanError::PairingDeclined),
+        PairPoll::Gone => Err(LanError::PairingUnavailable),
+        PairPoll::Paired { token } => Ok((
+            StatusCode::OK,
+            Json(json!({
+                "status": "paired",
+                "token": token,
+                "deviceId": s.device_id,
+                "name": s.device_name,
+                "fingerprint": s.fingerprint,
+            })),
+        )),
+    }
 }
 
 #[derive(Deserialize)]
@@ -151,7 +195,50 @@ async fn create_transfer(
         .iter()
         .map(|f| json!({ "fileId": f.id, "index": f.index, "name": f.name, "size": f.size }))
         .collect();
-    Ok((StatusCode::CREATED, Json(json!({ "transferId": t.id, "files": files }))))
+    // 202: the request is recorded but nothing is accepted until the laptop user approves it.
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "transferId": t.id, "status": "awaiting_approval", "files": files })),
+    ))
+}
+
+/// Laptop-side confirmation of a phone's pairing request. Registers the device and stores its token
+/// so the phone can collect it once. Used by the desktop UI and by tests.
+pub fn confirm_pairing(shared: &Shared, request_id: &str) -> LanResult<String> {
+    let now = Instant::now();
+    let (device_id, name) = shared
+        .pair_requests
+        .lock()
+        .map_err(|_| LanError::Storage)?
+        .claim_for_confirm(request_id, now)?;
+    let token = shared.registry.lock().map_err(|_| LanError::Storage)?.register(&device_id, &name)?;
+    shared.pair_requests.lock().map_err(|_| LanError::Storage)?.set_token(request_id, token);
+    Ok(device_id)
+}
+
+/// Laptop-side decline of a pairing request. The phone is told and no device is registered.
+pub fn decline_pairing(shared: &Shared, request_id: &str) -> LanResult<()> {
+    shared.pair_requests.lock().map_err(|_| LanError::Storage)?.decline(request_id, Instant::now())
+}
+
+fn state_name(state: TransferState) -> &'static str {
+    match state {
+        TransferState::Pending => "awaiting_approval",
+        TransferState::Active => "active",
+        TransferState::Completed => "completed",
+        TransferState::Cancelled => "cancelled",
+        TransferState::Declined => "declined",
+    }
+}
+
+async fn transfer_status(
+    State(s): State<SharedRef>,
+    headers: HeaderMap,
+    Path(tid): Path<String>,
+) -> LanResult<Json<Value>> {
+    let device = authenticate(&headers, &s)?;
+    let state = s.store.status(&device, &tid).await?;
+    Ok(Json(json!({ "transferId": tid, "status": state_name(state) })))
 }
 
 async fn get_offset(
@@ -298,20 +385,23 @@ async fn offer_content(
         .map_err(|_| LanError::Storage)
 }
 
-/// Binds the HTTPS listener and returns a handle with the bound address and shutdown control.
+/// Binds one HTTPS listener on exactly `addr`. Bind errors are returned to the caller, so the app can
+/// report a blocked port or address instead of silently serving nothing.
 // The provider call is deprecated only for post-quantum key exchange, which this protocol does not use.
 #[allow(deprecated)]
-pub async fn serve(shared: SharedRef, identity: &Identity, addr: SocketAddr) -> LanResult<Handle> {
+pub async fn serve(shared: SharedRef, identity: &Identity, addr: SocketAddr) -> std::io::Result<Handle> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let config = RustlsConfig::from_pem(identity.cert_pem.clone().into_bytes(), identity.key_pem.clone().into_bytes())
         .await
-        .map_err(|_| LanError::Storage)?;
+        .map_err(|_| std::io::Error::other("tls configuration failed"))?;
+    let listener = std::net::TcpListener::bind(addr)?;
+    listener.set_nonblocking(true)?;
     let handle = Handle::new();
     let server_handle = handle.clone();
     tokio::spawn(async move {
-        let _ = axum_server::bind_rustls(addr, config)
+        let _ = axum_server::from_tcp_rustls(listener, config)
             .handle(server_handle)
-            .serve(router(shared).into_make_service())
+            .serve(router(shared).into_make_service_with_connect_info::<SocketAddr>())
             .await;
     });
     Ok(handle)

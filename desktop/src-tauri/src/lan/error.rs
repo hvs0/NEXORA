@@ -24,6 +24,16 @@ pub enum LanError {
     PairingLocked,
     /// Storage problem. The detail is logged by kind only and never returned.
     Storage,
+    /// The laptop user has not yet approved this transfer. The phone should wait and ask again.
+    AwaitingApproval,
+    /// The laptop user declined this pairing request.
+    PairingDeclined,
+    /// The connection came from an address that is not on the local network.
+    PeerNotLocal,
+    /// The server is not listening on any local address (for example, no network adapter).
+    NotListening,
+    /// No usable local address is available to put in a QR code.
+    NoLanAddress,
 }
 
 impl LanError {
@@ -40,6 +50,11 @@ impl LanError {
             LanError::PairingUnavailable => (StatusCode::GONE, "pairing_unavailable"),
             LanError::PairingLocked => (StatusCode::TOO_MANY_REQUESTS, "pairing_locked"),
             LanError::Storage => (StatusCode::INTERNAL_SERVER_ERROR, "storage_error"),
+            LanError::AwaitingApproval => (StatusCode::FORBIDDEN, "awaiting_approval"),
+            LanError::PairingDeclined => (StatusCode::FORBIDDEN, "pairing_declined"),
+            LanError::PeerNotLocal => (StatusCode::FORBIDDEN, "peer_not_local"),
+            LanError::NotListening => (StatusCode::SERVICE_UNAVAILABLE, "not_listening"),
+            LanError::NoLanAddress => (StatusCode::SERVICE_UNAVAILABLE, "no_lan_address"),
         }
     }
 }
