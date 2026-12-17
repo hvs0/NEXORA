@@ -1,0 +1,110 @@
+{
+  "policy": "docs/security/filename-policy.md",
+  "description": "Shared filename vectors. Backend (safeFileName) and desktop (safe_file_name) must both produce `expected` for `input`; null means the name is rejected.",
+  "vectors": [
+    {
+      "input": "holiday photo.jpg",
+      "expected": "holiday photo.jpg"
+    },
+    {
+      "input": "résumé.pdf",
+      "expected": "résumé.pdf"
+    },
+    {
+      "input": "  padded.txt  ",
+      "expected": "padded.txt"
+    },
+    {
+      "input": "../../etc/passwd",
+      "expected": "passwd"
+    },
+    {
+      "input": "..\\..\\windows\\system32\\evil.dll",
+      "expected": "evil.dll"
+    },
+    {
+      "input": "docs/nested/report.pdf",
+      "expected": "report.pdf"
+    },
+    {
+      "input": "..",
+      "expected": null
+    },
+    {
+      "input": ".",
+      "expected": null
+    },
+    {
+      "input": "../",
+      "expected": null
+    },
+    {
+      "input": "",
+      "expected": null
+    },
+    {
+      "input": "   ",
+      "expected": null
+    },
+    {
+      "input": "C:evil.exe",
+      "expected": null
+    },
+    {
+      "input": "a<b>c:d.txt",
+      "expected": null
+    },
+    {
+      "input": "bad\u0000name.pdf",
+      "expected": null
+    },
+    {
+      "input": "bell\u0007.txt",
+      "expected": null
+    },
+    {
+      "input": "a<b>c|d?e*f.txt",
+      "expected": "a_b_c_d_e_f.txt"
+    },
+    {
+      "input": "CON.txt",
+      "expected": "_CON.txt"
+    },
+    {
+      "input": "com1",
+      "expected": "_com1"
+    },
+    {
+      "input": "lpt9.log",
+      "expected": "_lpt9.log"
+    },
+    {
+      "input": "console.txt",
+      "expected": "console.txt"
+    },
+    {
+      "input": "name. ",
+      "expected": "name"
+    },
+    {
+      "input": "trailing...",
+      "expected": "trailing"
+    },
+    {
+      "input": "....",
+      "expected": null
+    },
+    {
+      "input": "file  name.txt",
+      "expected": "file  name.txt"
+    },
+    {
+      "input": ".hidden",
+      "expected": ".hidden"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg",
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "nexora",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NEXORA - Smart Wearable Management and Intelligence Platform",
+  "workspaces": [
+    "packages/shared-types",
+    "backend"
+  ],
+  "scripts": {
+    "db:local": "node scripts/dev-db.mjs",
+    "build:types": "npm run build -w @nexora/shared-types",
+    "dev:backend": "npm run start:dev -w @nexora/backend",
+    "dev:frontend": "npm run dev -w @nexora/frontend",
+    "build": "npm run build:types && npm run build -w @nexora/backend && npm run build -w @nexora/frontend",
+    "test": "npm run build:types && npm test -w @nexora/backend",
+    "test:e2e": "npm run test:e2e -w @nexora/backend",
+    "lint": "npm run lint -w @nexora/backend && npm run lint -w @nexora/frontend"
+  }
+}

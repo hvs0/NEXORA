@@ -1,0 +1,314 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum DeviceCategory {
+  SMARTWATCH
+  TWS_EARBUDS
+  HEADPHONES
+  FITNESS_BAND
+  OTHER
+}
+
+enum ConnectionState {
+  CONNECTED
+  DISCONNECTED
+}
+
+enum DataSource {
+  LIVE_HARDWARE
+  OFFICIAL_INTEGRATION
+  SIMULATED
+}
+
+enum MetricType {
+  STEPS
+  HEART_RATE
+  SPO2
+  CALORIES
+  DISTANCE_METERS
+  SLEEP_MINUTES
+  BATTERY_PERCENT
+  LEFT_EARBUD_BATTERY
+  RIGHT_EARBUD_BATTERY
+  CASE_BATTERY
+}
+
+enum NotificationType {
+  CONNECTION
+  LOW_BATTERY
+  SYNC_FAILURE
+  STATUS_CHANGE
+  SYSTEM
+}
+
+enum OneTimeTokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+model User {
+  id              String    @id @default(uuid()) @db.Uuid
+  email           String    @unique @db.VarChar(255)
+  passwordHash    String    @db.VarChar(100)
+  displayName     String    @db.VarChar(80)
+  role            Role      @default(USER)
+  emailVerifiedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  devices          Device[]
+  refreshTokens    RefreshToken[]
+  oneTimeTokens    OneTimeToken[]
+  notifications    Notification[]
+  auditLogs        AuditLog[]
+  pairingTokens    PairingToken[]
+  pairedClients    PairedClient[]
+  transferSessions TransferSession[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @db.Uuid
+  familyId          String    @db.Uuid
+  tokenHash         String    @unique @db.VarChar(64)
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  replacedByTokenId String?   @db.Uuid
+  createdAt         DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model OneTimeToken {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  type      OneTimeTokenType
+  tokenHash String           @unique @db.VarChar(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@map("one_time_tokens")
+}
+
+model Device {
+  id              String          @id @default(uuid()) @db.Uuid
+  userId          String          @db.Uuid
+  modelKey        String          @db.VarChar(64)
+  brand           String          @db.VarChar(64)
+  model           String          @db.VarChar(64)
+  category        DeviceCategory
+  displayName     String          @db.VarChar(80)
+  serialNumber    String          @db.VarChar(64)
+  connectionState ConnectionState @default(DISCONNECTED)
+  dataSource      DataSource      @default(SIMULATED)
+  firmwareVersion String?         @db.VarChar(32)
+  batteryLevel    Int?
+  lastSyncAt      DateTime?
+  connectedAt     DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  telemetry DeviceTelemetry[]
+  syncLogs  DeviceSyncLog[]
+
+  @@unique([userId, serialNumber])
+  @@index([userId, connectionState])
+  @@map("devices")
+}
+
+model DeviceTelemetry {
+  id         BigInt     @id @default(autoincrement())
+  deviceId   String     @db.Uuid
+  metric     MetricType
+  value      Float
+  recordedAt DateTime
+  ingestedAt DateTime   @default(now())
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, metric, recordedAt])
+  @@index([deviceId, metric, recordedAt])
+  @@map("device_telemetry")
+}
+
+model DeviceSyncLog {
+  id              String    @id @default(uuid()) @db.Uuid
+  deviceId        String    @db.Uuid
+  status          String    @db.VarChar(16)
+  recordsIngested Int       @default(0)
+  errorMessage    String?   @db.VarChar(255)
+  startedAt       DateTime  @default(now())
+  completedAt     DateTime?
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, startedAt])
+  @@map("device_sync_logs")
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  type      NotificationType
+  title     String           @db.VarChar(120)
+  message   String           @db.VarChar(500)
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String?  @db.Uuid
+  action     String   @db.VarChar(64)
+  entityType String   @db.VarChar(64)
+  entityId   String?  @db.VarChar(64)
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}
+
+enum ClientPlatform {
+  ANDROID
+  WINDOWS
+}
+
+enum TransferStatus {
+  QUEUED
+  CONNECTING
+  TRANSFERRING
+  VERIFYING
+  COMPLETED
+  PAUSED
+  CANCELLED
+  FAILED
+  INTERRUPTED
+}
+
+enum FileTransferStatus {
+  PENDING
+  TRANSFERRING
+  COMPLETED
+  FAILED
+}
+
+/// One-time pairing secret shown as a QR code. Only the hash is stored.
+model PairingToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique @db.VarChar(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("pairing_tokens")
+}
+
+/// A phone or desktop client that has been paired to a user account.
+model PairedClient {
+  id         String         @id @default(uuid()) @db.Uuid
+  userId     String         @db.Uuid
+  name       String         @db.VarChar(80)
+  platform   ClientPlatform
+  lastSeenAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime       @default(now())
+
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentials       ClientCredential[]
+  sentTransfers     TransferSession[]  @relation("TransferSender")
+  receivedTransfers TransferSession[]  @relation("TransferReceiver")
+
+  @@index([userId])
+  @@map("paired_clients")
+}
+
+/// Long-lived client secret. Only the SHA-256 hash is stored; revocable.
+model ClientCredential {
+  id         String    @id @default(uuid()) @db.Uuid
+  clientId   String    @db.Uuid
+  secretHash String    @unique @db.VarChar(64)
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  client PairedClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@map("client_credentials")
+}
+
+model TransferSession {
+  id            String         @id @default(uuid()) @db.Uuid
+  userId        String         @db.Uuid
+  senderId      String         @db.Uuid
+  receiverId    String         @db.Uuid
+  status        TransferStatus @default(QUEUED)
+  failureReason String?        @db.VarChar(255)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  completedAt   DateTime?
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sender   PairedClient   @relation("TransferSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver PairedClient   @relation("TransferReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  files    TransferFile[]
+
+  @@index([userId, createdAt])
+  @@index([senderId])
+  @@index([receiverId])
+  @@map("transfer_sessions")
+}
+
+/// File metadata and progress. Binary content lives on disk, never in PostgreSQL.
+model TransferFile {
+  id            String             @id @default(uuid()) @db.Uuid
+  sessionId     String             @db.Uuid
+  index         Int
+  name          String             @db.VarChar(255)
+  mimeType      String             @db.VarChar(127)
+  sizeBytes     BigInt
+  sha256        String             @db.VarChar(64)
+  bytesReceived BigInt             @default(0)
+  status        FileTransferStatus @default(PENDING)
+  completedAt   DateTime?
+  createdAt     DateTime           @default(now())
+
+  session TransferSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, index])
+  @@map("transfer_files")
+}

@@ -1,0 +1,274 @@
+mod api;
+mod error;
+mod files;
+mod secrets;
+mod settings;
+mod transfers;
+
+use api::{authorization_value, ensure_ok, send_json, ApiResponse, AuthKind};
+use error::{AppError, AppResult};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use settings::Settings;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, WindowEvent};
+use transfers::UploadOutcome;
+
+pub struct AppState {
+    settings_path: PathBuf,
+    settings: Mutex<Settings>,
+    http: reqwest::Client,
+}
+
+impl AppState {
+    fn base_url(&self) -> String {
+        self.settings.lock().map(|s| s.api_base_url.clone()).unwrap_or_default()
+    }
+    fn background_mode(&self) -> bool {
+        self.settings.lock().map(|s| s.background_mode).unwrap_or(false)
+    }
+}
+
+// ---------- settings ----------
+
+#[tauri::command]
+fn get_settings(state: tauri::State<'_, AppState>) -> AppResult<Settings> {
+    Ok(state.settings.lock().map_err(|_| AppError::msg("Settings unavailable"))?.clone())
+}
+
+#[tauri::command]
+fn save_settings(state: tauri::State<'_, AppState>, api_base_url: String, background_mode: bool) -> AppResult<Settings> {
+    let next = Settings { api_base_url: Settings::validate_base_url(&api_base_url)?, background_mode };
+    next.save(&state.settings_path)?;
+    *state.settings.lock().map_err(|_| AppError::msg("Settings unavailable"))? = next.clone();
+    Ok(next)
+}
+
+// ---------- secrets ----------
+
+#[tauri::command]
+fn session_store_refresh(token: String) -> AppResult<()> {
+    if token.len() < 16 || token.len() > 2048 {
+        return Err(AppError::msg("Invalid session token"));
+    }
+    secrets::store_refresh_token(&token)
+}
+
+#[tauri::command]
+fn session_load_refresh() -> AppResult<Option<String>> {
+    secrets::load_refresh_token()
+}
+
+#[tauri::command]
+fn session_clear_refresh() -> AppResult<()> {
+    secrets::clear_refresh_token()
+}
+
+/// Returns this PC's client id (the non-secret part of the credential), or None if not paired.
+/// The secret itself never reaches the webview.
+#[tauri::command]
+fn client_identity() -> AppResult<Option<String>> {
+    Ok(secrets::load_client_credential()?.and_then(|c| c.split_once(':').map(|(id, _)| id.to_string())))
+}
+
+#[tauri::command]
+fn client_clear_credential() -> AppResult<()> {
+    secrets::clear_client_credential()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompleteBody {
+    client_id: String,
+    credential: String,
+}
+
+/// Redeems a one-time pairing token for this PC (platform WINDOWS) and stores the returned credential in the keychain.
+#[tauri::command]
+async fn client_register_this_pc(state: tauri::State<'_, AppState>, token: String, name: String) -> AppResult<Value> {
+    let name = name.trim().to_string();
+    if name.is_empty() || name.len() > 80 {
+        return Err(AppError::msg("PC name must be 1-80 characters"));
+    }
+    let body = json!({ "token": token, "name": name, "platform": "WINDOWS" });
+    let resp = send_json(&state.http, &state.base_url(), "POST", "/pairing/complete", None, Some(body)).await?;
+    ensure_ok(&resp)?;
+    let parsed: CompleteBody = serde_json::from_value(resp.body.clone()).map_err(|_| AppError::msg("Unexpected pairing response"))?;
+    if !valid_credential(&parsed.credential) {
+        return Err(AppError::msg("Unexpected pairing response"));
+    }
+    secrets::store_client_credential(&parsed.credential)?;
+    Ok(json!({ "clientId": parsed.client_id }))
+}
+
+/// Expected shape `<uuid>:<secret>`; the secret is 20-128 url-safe characters.
+fn valid_credential(c: &str) -> bool {
+    match c.split_once(':') {
+        Some((id, secret)) => {
+            id.len() == 36
+                && id.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
+                && (20..=128).contains(&secret.len())
+                && secret.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+        }
+        None => false,
+    }
+}
+
+// ---------- REST ----------
+
+#[tauri::command]
+async fn api_call(
+    state: tauri::State<'_, AppState>,
+    method: String,
+    path: String,
+    auth: String,
+    user_token: Option<String>,
+    body: Option<Value>,
+) -> AppResult<ApiResponse> {
+    let kind = AuthKind::parse(&auth)?;
+    let authz = authorization_value(kind, user_token.as_deref())?;
+    send_json(&state.http, &state.base_url(), &method, &path, authz, body).await
+}
+
+// ---------- files & transfers ----------
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileDigest {
+    sha256: String,
+    size: u64,
+}
+
+/// Streams the file once to compute its SHA-256 and size. Used before creating a transfer session.
+#[tauri::command]
+async fn hash_file(path: String) -> AppResult<FileDigest> {
+    let p = Path::new(&path);
+    if !p.is_file() {
+        return Err(AppError::msg("Not a file"));
+    }
+    let size = tokio::fs::metadata(p).await?.len();
+    if size == 0 {
+        return Err(AppError::msg("Empty files cannot be sent"));
+    }
+    let sha256 = files::sha256_file(p).await?;
+    Ok(FileDigest { sha256, size })
+}
+
+#[tauri::command]
+async fn upload_file(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    transfer_id: String,
+    file_id: String,
+    path: String,
+    size: u64,
+) -> AppResult<UploadOutcome> {
+    let base = state.base_url();
+    transfers::upload_file(&app, &state.http, &base, &transfer_id, &file_id, Path::new(&path), size).await
+}
+
+#[tauri::command]
+async fn download_file(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    transfer_id: String,
+    file_id: String,
+    name: String,
+    size: u64,
+    sha256: String,
+    dest_dir: String,
+) -> AppResult<String> {
+    let base = state.base_url();
+    let out = transfers::download_file(&app, &state.http, &base, &transfer_id, &file_id, &name, size, &sha256, Path::new(&dest_dir)).await?;
+    Ok(out.to_string_lossy().into_owned())
+}
+
+// ---------- window / tray ----------
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let show = MenuItemBuilder::with_id("show", "Show NEXORA").build(app)?;
+    let quit = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+    let menu = MenuBuilder::new(app).items(&[&show, &quit]).build()?;
+    let mut builder = TrayIconBuilder::with_id("main-tray")
+        .tooltip("NEXORA")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => show_main(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
+        .setup(|app| {
+            let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+            let settings_path = dir.join("settings.json");
+            let settings = Settings::load(&settings_path);
+            let http = reqwest::Client::builder()
+                .user_agent("NEXORA-Desktop")
+                .timeout(std::time::Duration::from_secs(60))
+                .build()
+                .map_err(|e| e.to_string())?;
+            app.manage(AppState { settings_path, settings: Mutex::new(settings), http });
+            setup_tray(app.handle())?;
+            if std::env::args().any(|a| a == "--minimized") {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let bg = window.app_handle().state::<AppState>().background_mode();
+                if bg {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            save_settings,
+            session_store_refresh,
+            session_load_refresh,
+            session_clear_refresh,
+            client_identity,
+            client_clear_credential,
+            client_register_this_pc,
+            api_call,
+            hash_file,
+            upload_file,
+            download_file,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building NEXORA desktop");
+
+    // Closing the window with background mode on hides it (see on_window_event); the tray "Quit" item exits.
+    app.run(|_, _| {});
+}

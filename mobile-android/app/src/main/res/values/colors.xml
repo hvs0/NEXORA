@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nexora_warm_ivory">#F7F3ED</color>
+    <color name="nexora_soft_cream">#EFE7DC</color>
+    <color name="nexora_champagne">#D8C2A4</color>
+    <color name="nexora_taupe">#B5A18C</color>
+    <color name="nexora_espresso">#34271F</color>
+    <color name="nexora_deep_brown">#211914</color>
+    <color name="nexora_muted_bronze">#987552</color>
+    <color name="nexora_soft_white">#FFFEFC</color>
+</resources>

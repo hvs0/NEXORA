@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NEXORA</string>
+    <string name="notification_mirror_label">NEXORA notification mirror</string>
+    <string name="transfer_channel_name">File transfers</string>
+    <string name="transfer_channel_desc">Shows progress while files are sent or received</string>
+</resources>
