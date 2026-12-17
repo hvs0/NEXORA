@@ -6,6 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.nexora.mobile.AppContainer
 import com.nexora.mobile.ui.screens.AuthScreen
 import com.nexora.mobile.ui.screens.HistoryScreen
+import com.nexora.mobile.ui.screens.NearbyScreen
 import com.nexora.mobile.ui.screens.PairScreen
 import com.nexora.mobile.ui.screens.ReceiveScreen
 import com.nexora.mobile.ui.screens.SettingsScreen
@@ -45,6 +47,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     RECEIVE("Receive", Icons.Filled.Home),
     HISTORY("History", Icons.AutoMirrored.Filled.List),
     PAIR("Pair", Icons.Filled.Lock),
+    NEARBY("Nearby", Icons.Filled.Search),
     SETTINGS("Settings", Icons.Filled.Settings),
 }
 
@@ -71,6 +74,7 @@ private fun MainShell(container: AppContainer, onSignedOut: () -> Unit) {
                 Tab.RECEIVE -> ReceiveScreen(container)
                 Tab.HISTORY -> HistoryScreen(container)
                 Tab.PAIR -> PairScreen(container)
+                Tab.NEARBY -> NearbyScreen(container)
                 Tab.SETTINGS -> SettingsScreen(container, onSignedOut = onSignedOut)
             }
         }
