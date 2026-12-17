@@ -164,3 +164,35 @@ Both Rust fixes were tested: the test that failed now passes, and all 15 tests p
 7. **Add `docker-compose.yml`** and verify it once Docker is running.
 8. **Hardware tests:** pair a real phone with a real PC; transfer a 1 GB file both ways.
 9. **Before the first commit:** `git status` to confirm no `.env`, keystore, or `local.properties` is staged; owner to confirm the Neon database.
+
+## Phase B re-audit (2026-12-17, against `develop` at `1cd96e2`)
+
+Every item below was checked in source. "Gap" means the requirement is not implemented; nothing was faked.
+
+| Requirement | Finding | Evidence |
+|---|---|---|
+| Android-to-Windows pairing | Server-mediated only: user creates a pairing token, the device redeems it at `/pairing/complete`. No offline pairing | `backend/src/modules/pairing/*`, `mobile-android/.../data/Repositories.kt` line 50 |
+| Device authentication | Revocable client credential (`clientId:secret`, SHA-256 stored) | `backend/src/modules/clients/client-auth.ts` |
+| Local network discovery | **Gap.** No mDNS, NSD, or UDP discovery code in any app | grep across `backend/src`, `desktop/src-tauri/src`, `mobile-android/app/src`, `frontend/src`, `packages` found no match |
+| Offline connectivity | **Gap.** Every transfer call targets the backend base URL | `TransferEngine.kt`, `desktop/src-tauri/src/transfers.rs` |
+| File upload | Implemented server-mediated: chunked PUT with offset | `transfers.controller.ts`, `TransferEngine.kt` `sendChunk`, `transfers.rs` `upload_file` |
+| File download | Implemented server-mediated with HTTP Range; receiver only | `transfers.controller.ts`, `transfers.rs` `download_file` |
+| Chunked transfers | 8 MiB server cap; Android plans chunks with `ChunkPlanner`; desktop uses `next_chunk_len` | `config`, `ChunkPlanner.kt`, `files.rs` |
+| Resume after interruption | Implemented from server offset; Android retries 408/409/429/5xx; desktop resumes `.part` via Range | `TransferEngine.kt` lines 131–208, `transfers.rs` lines 121–193 |
+| SHA-256 verification | Implemented on server, desktop, and Android | `transfers.service.ts` `verifyFile`, `files.rs` `sha256_file`, `Sha256.kt` |
+| Progress and error handling | Server reports progress; Android and desktop display it. No realtime transfer events are emitted | `realtime.service.ts` callers do not include transfers |
+| Permission handling | Android declares INTERNET, ACCESS_NETWORK_STATE, CAMERA, POST_NOTIFICATIONS, FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC, and WRITE_EXTERNAL_STORAGE (API 26–28 only); runtime request flow for each not verified on a device | `mobile-android/app/src/main/AndroidManifest.xml` |
+| Notification mirroring | **Stub.** Captures notifications into memory only; nothing persisted or sent | `NotificationMirrorService.kt` (self-described stub) |
+| Security and user isolation | User-scoped `/me/transfers`; cross-user returns 404; device and user credential types rejected on each other's routes | `me-transfers.controller.ts`, e2e tests |
+| Password hashing | bcryptjs, **not Argon2 as specified** | `auth.service.ts` |
+| Rate limiting | Throttler 300 req/min global; stricter on auth routes | `app.module.ts`, `auth.controller.ts` |
+| Helmet | Applied to all routes | `app.module.ts` `consumer.apply(helmet())` |
+| Wearable telemetry | Simulated only; labelled as simulated in the UI | `device-adapters/simulated-device.adapter.ts`, `frontend/.../wearables/page.tsx` |
+
+### Gaps to close, in priority order
+
+1. Offline LAN transfer (discovery, pairing, transport, recovery): `docs/LOCAL_OFFLINE_MODE.md`.
+2. Realtime transfer events from `transfers.service.ts`.
+3. Android notification pipeline (currently in-memory stub).
+4. Argon2 decision: adopt Argon2, or record bcryptjs as an accepted deviation in `docs/SECURITY.md`.
+5. Runtime permission flows and foreground-service behaviour on a physical phone.
