@@ -55,7 +55,7 @@ The first run (`50005426075`) failed in the backend job because the shared-types
 | Frontend (Vitest) | 42 | local run, CI |
 | Desktop frontend (Vitest) | 29 | local run on 2026-12-17, `tsc --noEmit` and `vite build` also passed |
 | Desktop Rust | 72 | local run `cargo test --lib --locked` on 2026-12-17 (72 passed, 0 failed) |
-| Android JVM unit | 95 | local `testDebugUnitTest --rerun-tasks` run twice on 2026-12-17, 0 failures. Includes LAN protocol, pinned TLS, transfer engine, pairing, job runner, job store, laptop registry and screen text. The ChunkPlanner, QrPayload and Sha256 tests are older and were included in that count |
+| Android JVM unit | 124 (Device Hub Phase 1 adds 29) | local `testDebugUnitTest --rerun-tasks` run twice on 2026-12-17, 0 failures. Includes LAN protocol, pinned TLS, transfer engine, pairing, job runner, job store, laptop registry and screen text. The ChunkPlanner, QrPayload and Sha256 tests are older and were included in that count |
 | LAN feature, end to end on loopback | included above | desktop `lan::tests` and Android `lan` tests run against an in-memory or real loopback server. No physical device |
 
 No test in the repository exercises a physical phone, a real Wi-Fi network, or Wi-Fi Direct. The Android JVM tests use a fake laptop, and the desktop tests use loopback addresses.
@@ -91,6 +91,17 @@ No test in the repository exercises a physical phone, a real Wi-Fi network, or W
 | Android foreground service (dataSync, notification, stop when idle, Android 15 timeout pauses work) | yes | build only | yes |
 | Android background and process-death recovery | yes (job history reloads, in-flight jobs marked interrupted) | JVM tests with reload simulated | yes, with real process death |
 | Windows Firewall rule | **not automatic** (needs admin). The app shows the command | read-only check parser tested | yes |
+
+## Universal Device Hub (Phase 1: architecture only)
+
+| Area | Status |
+|---|---|
+| Device model, capability enum, connection state, battery reading (`devicehub/DeviceModel.kt`) | implemented, unit tested |
+| Compatibility registry with SUPPORTED / PARTIAL / UNSUPPORTED and NOT_TESTED / UNIT_TESTED / EMULATOR_TESTED / PHYSICALLY_TESTED (`CompatibilityRegistry.kt`) | implemented, unit tested |
+| Adapter contract and hub (discovery, connect, disconnect, battery, error isolation) | implemented, unit tested with fakes. **No hardware adapter is registered yet** |
+| Bluetooth classic, BLE, GATT, A2DP, HFP, AVRCP, Health Connect, Windows Bluetooth | **not implemented** (Phases 2, 3, 4, 6) |
+| Vendor SDKs (Samsung, Fitbit, Garmin) | not approved. Investigation pending. No accounts created |
+| Physical Bluetooth testing | none done |
 
 ## Not implemented
 
