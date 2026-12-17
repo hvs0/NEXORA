@@ -80,6 +80,122 @@ Labels used:
 
 ---
 
+## 2A. Samsung Health Data SDK: feasibility study (2026-12-17)
+
+Scope: phone-side Health Data SDK only. The watch-side Sensor SDK is out of scope for now. Research only; no SDK file downloaded, no account created, no partner request submitted.
+
+Labels: **Verified** = stated on an official page read. **Unverified** = not stated, or only inferred. **Not tested** = needs hardware NEXORA does not have.
+
+### Q1. Developer mode without partner registration or a paid account
+
+- **Verified:** "During development, you can use the SDK without registration by enabling the developer mode." ([FAQ](https://developer.samsung.com/health/data/faq.html))
+- **Verified:** developer mode "is ONLY intended for testing or debugging" and must not be given to app users. ([developer mode](https://developer.samsung.com/health/data/guide/developer-mode.html))
+- **Verified:** developer mode "temporarily bypass[es] the signature check". ([app verification](https://developer.samsung.com/health/data/guide/app-verification.html))
+- **Verified:** registration is needed only to distribute to users, and to **write** data (an access code). Without registration the SDK blocks calls and throws `AuthorizationException` outside developer mode.
+- **Unverified:** whether developer mode needs a Samsung account. Not stated. A Samsung account is needed only for Dev Support, per the [developer-support page](https://developer.samsung.com/health/data/developer-support.html).
+- **Verified:** no paid licence or fee is stated for developer mode. No fee is stated for any mode.
+
+### Q2. Prerequisites
+
+| Item | Status | Source |
+|---|---|---|
+| Android 10 (API 29) or later | Verified | [introduction](https://developer.samsung.com/health/data/guide/introduction.html) |
+| Samsung Health 6.30.2 or later | Verified | introduction, release note |
+| Java 17 or later | Verified | introduction |
+| Emulator | **Not supported** (verified) | introduction |
+| Non-Samsung Android phones | Stated as supported (release note 1.1.0) | [release note](https://developer.samsung.com/health/data/release-note.html) |
+| Enable developer mode | Verified: tap the Samsung Health version line 10+ times, choose Developer mode, then turn on Developer Mode for Data Read | [developer mode](https://developer.samsung.com/health/data/guide/developer-mode.html) |
+| Permissions | Verified flow: `HealthDataStore.getGrantedPermissions`, then `requestPermissions(Set<Permission>, Activity)`. Constants include `DataTypes.STEPS`, `DataTypes.HEART_RATE`, `DataTypes.SLEEP` with `AccessType.READ` | [permission request](https://developer.samsung.com/health/data/guide/hello-sdk/permission-request.html) |
+| Exact Android manifest permission names | **Not stated** | |
+| Minimum Samsung Health app version for permissions | "Sufficiently recent" only (`ERR_OLD_VERSION_PLATFORM`). No minimum beyond 6.30.2 is stated | permission page |
+| Galaxy Watch models | **Not stated.** Watch, Galaxy Fit, Galaxy Ring and scales are named as sources | [device manager](https://developer.samsung.com/health/data/guide/features/device-manager.html) |
+
+### Q3. Historical metrics actually accessible
+
+| Metric | Read | Aggregate | Read changes | Timestamps and offset |
+|---|---|---|---|---|
+| Steps | **Not listed** as a plain read. Only Aggregate is listed | Verified | Not stated | Not stated |
+| Sleep | Verified | Verified (per property) | Verified | Not stated |
+| Heart rate | Verified | Verified (per property) | Verified | Not stated |
+| Irregular rhythm, sleep apnea (SDK 1.1.0) | Verified | n/a | Verified | Not stated |
+
+- **Verified:** a read returns "a list of data points" with a data ID and data source (app and device). Queries filter by data type, time range, or data source ([data access](https://developer.samsung.com/health/data/guide/features/data-access.html)).
+- **Unverified:** the start and end timestamp fields, and time zone or UTC offset. The docs don't name them. This matters for correct daily totals. Confirm on hardware.
+- **Impact on steps:** NEXORA cannot assume per-sample step history. Only aggregate queries are documented. The design has to be built around aggregates.
+
+### Q4. Local access on the phone after the watch syncs
+
+- **Verified:** a Galaxy Watch "automatically transfers its data to a paired mobile phone's Samsung Health app". The SDK reads from that phone-side store.
+- **Unverified:** whether the SDK works offline, and how often the watch syncs. Not stated.
+- **Not tested:** whether data appears after a real sync. Needs a physical phone and watch.
+
+### Q5. Privacy, consent and health-data handling
+
+- **Verified:** "User data can be accessed only after obtaining clear user consent." Each permission is a data type plus an access type. The app must not repeat permission requests needlessly.
+- **Verified:** data "is intended for fitness and wellness purposes only and is not for the diagnosis or treatment of any medical condition." NEXORA must show that restriction.
+- **Verified:** the Dev Support route needs a Samsung Account and a log report. That report could contain data, so it must be reviewed before sending.
+- **Not stated:** whether the SDK sends data off the phone. It is the SDK's own data handling, not NEXORA's.
+- **NEXORA rules (proposed, for your approval):**
+  1. Read health data on the phone only. Keep it on the phone by default.
+  2. Ask for each metric separately, and show what is read and why.
+  3. Send health data to the backend only after a separate explicit opt-in. Never by default.
+  4. Give a one-tap revoke, and delete local copies on revoke.
+  5. No health data in logs, crash reports or analytics.
+
+### Q6. Testing strategy without vendor accounts or partner applications
+
+1. Use developer mode on a physical Android phone with Samsung Health 6.30.2+ and a paired Galaxy Watch4+. No account needed, per the FAQ.
+2. The emulator cannot run the SDK, so it cannot test this. Emulator testing covers only compile and UI.
+3. Use only the user's own data, with explicit consent in the app.
+4. Do not distribute the build. Distribution requires a partner registration, which is on hold.
+
+### Feasibility verdict
+
+- **Feasible in principle, per official docs:** yes, for historical steps (aggregates), sleep and heart rate, on a phone in developer mode, without registration.
+- **Not verified:** all of it. Nothing has been run. NEXORA has no phone with Samsung Health and no Galaxy Watch, and no SDK file.
+- **Blockers to a proof of concept:**
+  1. **Download approval.** `samsung-health-data-api.aar` v1.1.0, 1.78 MB, from Samsung's developer file link listed on the [process page](https://developer.samsung.com/health/data/process.html). Needs your explicit OK. Whether the download needs a Samsung account is not stated; if it does, that is an account creation and needs its own approval.
+  2. **Hardware.** A physical Android phone with Samsung Health 6.30.2+, and a Galaxy Watch4+ that is paired. Please confirm whether you have these.
+  3. **Licence terms for the SDK.** Not stated on the pages read. Needs checking before the file is added to the repository.
+
+### Proof of concept: not started
+
+No PoC code has been written. It would add a binary dependency that CI cannot build without the SDK, and it cannot be verified without hardware. Once approvals 1 and 2 are given, the PoC would be a feature-flagged `SamsungHealthAdapter` behind the Phase 1 `DeviceAdapter` contract, with no simulated data.
+
+---
+
+## 2B. Samsung-specific open questions for Samsung
+
+Ask only after you approve. These are the questions not answered by the docs:
+
+1. Can a developer-mode build read steps as individual samples, or only as aggregates?
+2. What are the start and end timestamp fields, and how are time zone and UTC offset handled?
+3. Is a Samsung account needed to download the SDK, or to enable developer mode?
+4. What is the licence for the SDK, and does it limit commercial use?
+5. Which Galaxy Watch models are supported for the Health Data SDK?
+6. What are the partner approval criteria, fee and timeline, for a future distribution decision?
+
+---
+
+## 2C. Fitbit (on hold): what a future decision would need
+
+Not to be implemented. Documented for a later decision.
+
+- **Privacy policy and terms:** the Google Health API requires URLs for both. NEXORA has no hosted privacy policy or terms today. Hosting them is a decision, and it needs a domain or a hosting account.
+- **Hosting and data flow:** Fitbit data is synced data, so it would reach NEXORA through the Google Health API and the backend. The design must choose between server-side and on-device handling, and must avoid sending health data to the backend unnecessarily.
+- **Verification:** restricted scopes need a security review. Above 100 users, OAuth verification and a third-party security review are required. Both take time and may cost money, which is not stated.
+- **Re-consent:** legacy tokens cannot be carried over. Every user must re-consent.
+
+## 2D. Garmin (on hold): questions to ask Garmin
+
+Not to be applied for. Ask these only when a decision is made:
+
+1. Is the Garmin Connect Developer Program accepting new applications now? If paused, when is it expected to reopen?
+2. Can an individual developer get API access for personal use, and under what terms?
+3. What is the licence fee or minimum device order for commercial use?
+4. Is the Health SDK (Standard and Companion) available to a company without enterprise status?
+5. Which watch models support the Companion SDK's real-time streams?
+
 ## 3. Fitbit (Google Health API)
 
 ### 3.1 Official APIs
