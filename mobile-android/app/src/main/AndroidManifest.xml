@@ -48,6 +48,11 @@
             android:foregroundServiceType="dataSync" />
 
         <service
+            android:name=".lan.LanTransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name=".notifications.NotificationMirrorService"
             android:exported="true"
             android:label="@string/notification_mirror_label"

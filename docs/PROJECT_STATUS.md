@@ -1,133 +1,145 @@
-# NEXORA — Project Status
+# NEXORA Project Status
 
-Last updated: 2026-12-17. Environment: Windows 11, Node 24, PostgreSQL 19 (local, `127.0.0.1:5432`). Docker Desktop not running. No Android SDK/adb on this machine.
+Last updated: 2026-12-17. Status labels used throughout:
 
-This file is the source of truth for what is verified, what is partial, and what is untested. A row is "verified" only if a test or command was actually run and its result is recorded in §3.
+- **Implemented**: code exists in the repository.
+- **Tested**: an automated test exercises it, and the result is recorded here.
+- **Browser / device verified**: exercised in a real browser or on a physical device. Only listed where it was actually done.
+- **Partial**: some of the feature exists; the rest is missing or stubbed.
+- **Planned**: not in the code.
 
-## 1. Where things stand
+## Repository
 
-| Area | State |
+| Item | Value |
 |---|---|
-| Backend (NestJS 12 + Prisma 6 + PostgreSQL) | Builds (`nest build`), starts, pairing and transfer endpoints verified by e2e tests and HTTP smoke tests on localhost. |
-| Pairing (QR, one-time token, device credential, revoke) | **Implemented and tested on the backend.** No phone or laptop client exists yet. |
-| File transfer via backend (chunked, resumable, SHA-256 verified, ranged download) | **Implemented and tested on the backend** (localhost only). |
-| LAN direct transfer | **Not implemented.** See `docs/connectivity/README.md`. |
-| API contract | `docs/api/contract.md` (written this session; desktop and Android code should target it). |
-| Shared types (`packages/shared-types`) | Builds; consumed by backend (`AuthSession`, `ApiErrorBody`, etc.). |
-| Windows desktop (`desktop/`, Tauri) | Owned by another agent. Not verified by this session. |
-| Android (`mobile-android/`, Kotlin) | Owned by another agent. Not verified by this session. |
-| Web (`frontend/`, Next.js) | Owned by another agent. Not verified by this session. |
-| Notification mirroring, call events | **Not started.** |
-| Wearable simulation | Backend simulation engine exists; not re-verified this session. Data is simulated and must be labelled as such. |
-| Docker Compose | **Not written.** Docker not run. |
+| Repository | https://github.com/hvs0/NEXORA. **Currently public.** The owner asked for it to be private; visibility has not been changed, because it needs the owner's confirmation. |
+| Default branch | `main` (stable) |
+| Integration branch | `develop` |
+| Latest `develop` commit | `5d58378` (PR #4, Android LAN protocol client); before that `d71878c` (PR #3, desktop LAN server) |
+| Current feature branch | `feature/android-windows-lan-ui` (Phases 1–5 of the LAN work; not yet pushed when this was written) |
+| First commit on `main` | `ae82e5c` (initial project import) |
+| CI run verified on code tree | run `50006338258` on commit `57ecd0d`: all 7 jobs passed |
 
-## 2. Database
+Branch protection is **not enabled**. It is available now that the repository is public, but it has not been turned on.
 
-- Migrations applied to the local test DB (`nexora_test`) and to the local dev DB (`nexora`):
-  - `20261217063819_init`
-  - `20261217064756_pairing_and_transfers`
-- The e2e suite runs `prisma migrate deploy` against `nexora_test` only (enforced in `backend/test/e2e/prepare-test-db.cjs`, which refuses any database whose name does not start with `nexora_test`).
+## Completed
 
-## 3. Test results (run this session)
+- Repository set up with `main` and `develop`, and a contributing guide (`CONTRIBUTING.md`).
+- CI pipeline (`.github/workflows/ci.yml`), merged via PR #1.
+- Backend: auth (JWT access tokens, rotating refresh), users, devices, pairing (single-use tokens, revocable client credentials), chunked transfers with SHA-256 verification and range downloads, user-scoped `/me/transfers`, notifications, telemetry, audit logs, Swagger, rate limiting, Helmet.
+- Shared filename policy with cross-language test vectors (`docs/security/filename-policy.md`), used by the backend and the desktop app.
+- Web frontend: landing, login and registration, dashboard, devices, transfers and detail, notifications, wearables (simulated), settings.
+- Windows desktop: Tauri 2 app with login, pairing, file upload and download, transfer list, and credential storage in Windows Credential Manager.
+- Android: native Kotlin/Compose app with login, QR pairing, a chunked upload and download engine with resume, SHA-256, SAF file picking and MediaStore downloads.
 
-All runs used `DATABASE_URL` / `TEST_DATABASE_URL` set inline to `postgresql://nexora:nexora@127.0.0.1:5432/…`.
+## CI results (run `50006338258`, commit `57ecd0d`)
 
-### 3.1 Unit tests — `npm run test:unit` (backend)
-
-**12 tests, 12 pass, 0 fail.** Node built-in runner. Files: `test/unit/transfer-state.spec.ts`, `test/unit/safe-file-name.spec.ts`.
-
-### 3.2 End-to-end — `npm run test:e2e` (backend, `nexora_test`)
-
-**9 tests, 9 pass, 0 fail.** Node built-in runner against the real Nest app and PostgreSQL.
-
-| Test | Result |
+| Job | Result |
 |---|---|
-| pairs a phone and a laptop with a single-use token | Pass |
-| rejects missing, malformed and wrong client credentials | Pass |
-| transfers a multi-file photo from phone to laptop with verified checksums | Pass |
-| fails a transfer whose checksum does not match | Pass |
-| pauses, blocks chunks while paused, and resumes | Pass |
-| cancels a transfer and removes partial content | Pass |
-| rejects chunks above the 8 MiB cap | Pass |
-| hides other users transfers and clients (404, not 403) | Pass |
-| revokes a client: its credential stops working and its active transfers are cancelled | Pass |
+| Backend (build, unit, e2e) | pass |
+| Frontend (typecheck, lint, test, build) | pass |
+| Desktop frontend (test, build) | pass |
+| Desktop Rust (`cargo test --lib --locked`) | pass |
+| Android (unit tests, debug build) | pass |
+| Shared types (build) | pass |
+| Dependency audit (advisory) | pass (advisory only, does not block) |
 
-Fixes made to reach this result (see §6): throttling disabled for the e2e process only; one wrong expectation corrected; oversized-chunk body drained so the client receives 413 rather than a connection reset.
+The first run (`50005426075`) failed in the backend job because the shared-types package was not built before the backend compile. Fixed in `57ecd0d`.
 
-### 3.3 Build
+## Test counts (last verified)
 
-`npm run build` (backend, `nest build`): **pass**.
-
-### 3.4 Running API — HTTP smoke tests (curl, built `dist/main.js`, port 4100, local DB)
-
-Verified by hand against the built server:
-
-- `POST /api/v1/auth/register` → 201 with `accessToken`.
-- `POST /api/v1/pairing/tokens` (Bearer) → 201 with `token`, `expiresAt`, `payload`.
-- `POST /api/v1/pairing/complete` → 201 for phone (ANDROID) and laptop (WINDOWS); replay of the same token → 400.
-- `POST /api/v1/transfers` without credentials → 401.
-- `POST /api/v1/transfers` (sender credential, `../photo.jpg` name) → 201, name sanitised to `photo.jpg`.
-- `PUT …/chunks?offset=0` 200 KB → 200; repeated `offset=0` → 409 "Offset mismatch".
-- `PUT …/chunks?offset=200000` final 100 KB → 200, `fileStatus: COMPLETED`, session `COMPLETED`.
-- Receiver `GET …/content` → 200, SHA-256 of downloaded bytes equals declared value.
-- Receiver `GET …/content` with `Range: bytes=0-99` → 206.
-- Sender `GET …/content` → 403.
-- `PUT` with a 9 MiB body → 413.
-
-Not repeated after the final edits to the docs: the server was built and run once after the code changes (build passed, smoke tests passed on that build).
-
-### 3.5 Not run
-
-- Physical device tests (Android phone, Windows laptop): **not run. No device access.**
-- Load or concurrency tests across processes: **not run.** The per-file lock in `transfers.service.ts` is in-process only; multi-instance deployments would need a DB-level lock.
-- Desktop, Android and web builds: **not run by this session** (other agents own those folders).
-- Docker: not run.
-- Lint (`npm run lint`): not run this session.
-
-## 4. Known limitations
-
-- **Transfers are online only.** Every byte goes through the backend over HTTP. LAN direct transfer is not built. Do not claim offline or peer-to-peer.
-- **No device-to-device UI or client code** exists for pairing or transfer yet.
-- **Per-file write lock is in-process.** Safe for one API instance only.
-- **Chunk uploads are sequential per file** (offset must equal the server count). Parallel chunks for one file are not supported.
-- **Oversized bodies:** the server discards up to 32 MiB of an over-limit request before answering 413. Bodies beyond that may see a connection reset. Clients must chunk at 8 MiB.
-- **Rate limiting is off in the e2e suite** (`RATE_LIMIT_ENABLED=false`), so throttling itself is not covered by any test. It is on by default elsewhere; a dedicated test is still to be written.
-- **Stale detection** runs every 60 s and uses `TRANSFER_STALE_SECONDS` (default 300). Interrupted sessions must be resumed by the client.
-- **Transfer status is not pushed** over Socket.IO; clients must poll.
-- **File storage is local disk** under `TRANSFER_STORAGE_DIR` (default `.data/transfers`, git-ignored). No object storage, no quota, no virus scanning.
-- **Client credentials cannot be refreshed**; revoke and re-pair.
-- Pairing QR tokens expire after 300 s and are single-use; the token is stored only as a hash.
-
-## 5. Remaining work (ordered)
-
-1. Desktop (Windows) and Android clients implement `docs/api/contract.md` — owned by other agents.
-2. Physical-device test: pair a real phone and laptop through the backend on a real network. Not started.
-3. Add a rate-limit test (throttle returns 429 when enabled).
-4. Add transfer-status push over Socket.IO, or keep polling and document the interval.
-5. Design and implement LAN direct transfer (discovery, transport, TLS pinning) with an ADR under `docs/connectivity/`.
-6. Docker Compose for PostgreSQL (Docker not available here).
-7. Notification mirroring and call events (not started; call answer/reject must not be promised without a documented platform path).
-8. Web app, analytics and admin modules (never implemented).
-
-## 6. Changes made this session (backend)
-
-| File | Change | Why |
+| Suite | Count | Evidence |
 |---|---|---|
-| `backend/src/app.module.ts` | Throttler config now uses `throttlers:` plus `skipIf` controlled by `RATE_LIMIT_ENABLED=false` | E2E tests run every flow from 127.0.0.1 and exhausted the per-IP limits (429). Default behaviour unchanged. |
-| `backend/src/config/env.ts` | Added `RATE_LIMIT_ENABLED` (`true` default) | Switch for the above. |
-| `backend/test/e2e/pairing-transfers.e2e-spec.ts` | Sets `RATE_LIMIT_ENABLED=false`; expected file status after the final chunk changed from `TRANSFERRING` to `COMPLETED` | The final chunk completes the file (checksum matches), so `COMPLETED` is the correct value; the old expectation was wrong. No other assertion changed. |
-| `backend/src/modules/transfers/transfers.controller.ts` | For an over-limit `Content-Length`, reads and discards up to 32 MiB before throwing 413 | Responding while the client was still sending caused ECONNRESET instead of 413. |
-| `.env.example` | Added pairing, transfer and rate-limit variables | Documentation. |
-| `docs/api/contract.md` | Created | Contract for desktop and Android. |
-| `docs/connectivity/README.md` | Created | States the online-only path honestly. |
-| `docs/PROJECT_STATUS.md` | Rewritten | This file. |
+| Backend unit | 35 (29 filename policy, 6 transfer state machine) | CI run `50006338258`; local run after the filename change |
+| Backend e2e (pairing, transfers, user isolation) | 16 | local run, CI |
+| Frontend (Vitest) | 42 | local run, CI |
+| Desktop frontend (Vitest) | 29 | local run on 2026-12-17, `tsc --noEmit` and `vite build` also passed |
+| Desktop Rust | 72 | local run `cargo test --lib --locked` on 2026-12-17 (72 passed, 0 failed) |
+| Android JVM unit | 124 (Device Hub Phase 1 adds 29) | local `testDebugUnitTest --rerun-tasks` run twice on 2026-12-17, 0 failures. Includes LAN protocol, pinned TLS, transfer engine, pairing, job runner, job store, laptop registry and screen text. The ChunkPlanner, QrPayload and Sha256 tests are older and were included in that count |
+| LAN feature, end to end on loopback | included above | desktop `lan::tests` and Android `lan` tests run against an in-memory or real loopback server. No physical device |
 
-Nothing has been committed. The repository has no commits yet.
+No test in the repository exercises a physical phone, a real Wi-Fi network, or Wi-Fi Direct. The Android JVM tests use a fake laptop, and the desktop tests use loopback addresses.
 
-## 7. Environment incident (owner must act)
+## Implemented but not verified on hardware
 
-The shell has a `DATABASE_URL` environment variable pointing at a **remote Neon cloud database**. An earlier `prisma migrate dev` run was sent there. Prisma stopped at a prompt to reset that database's `public` schema and did not reset it (the run was non-interactive and aborted). Prisma's output reported `[+] Added tables - orders`, which suggests that database holds an unrelated `orders` table. Nothing in this session's output shows data being dropped, but the owner of that database should confirm.
+- Android QR pairing with a real Windows client.
+- Android and Windows file transfers over the internet to a backend.
+- Android foreground transfer service, SAF file picking, and MediaStore downloads.
+- Windows installer / Tauri bundle (`npm run tauri build` has not been run).
+- Desktop login and token refresh inside the real desktop window.
 
-Since then, every command in this project sets `DATABASE_URL` and `TEST_DATABASE_URL` inline to `127.0.0.1`. `backend/.env` also points at `127.0.0.1`. **Action for the owner:** unset the shell `DATABASE_URL` for NEXORA work.
+## Partial
 
-Local PostgreSQL 19 comes from the npm package `embedded-postgres`, installed in a scratch folder outside the repo, with its data directory in the session scratchpad. Scratch data can be lost on cleanup; it is not project data.
+- **Notification mirroring (Android):** `NotificationMirrorService` captures notifications into memory only. It does not upload, persist, or send them to Windows. Documented in the code as a stub.
+- **Realtime:** The Socket.IO gateway exists and is used for device, notification and telemetry events. Transfer progress events are **not** emitted (no call from the transfers module).
+- **Wearables:** Telemetry is generated by a deterministic simulator and is labelled as simulated in the UI. No hardware adapter exists.
+- **Desktop installer:** The desktop project is configured for Tauri bundling, but no installer has been built and tested.
+
+## LAN transfer status (phone to laptop, Wi-Fi, no internet)
+
+| Area | Implemented | Tested locally | Needs physical-device test |
+|---|---|---|---|
+| Desktop server bound to private interfaces only, re-checked every 10 s, bind errors reported | yes | yes (loopback, bind conflict, interface change, public-address refusal) | yes |
+| Peer check (non-local source refused, fails closed) | yes | yes | yes |
+| Pairing by QR with fingerprint pin, HMAC proof, and laptop-side confirmation | yes | yes | yes |
+| Approval of every incoming transfer on the laptop; 5-minute expiry | yes | yes | yes |
+| Desktop Local network screen (status, pairing, devices, approvals, progress, offers, firewall check) | yes | typecheck, unit tests on helpers, production build. **Not run in the app window** | yes |
+| Android NSD discovery and per-laptop status (identity-mismatch warning) | yes | no | yes |
+| Android QR pairing with fingerprint confirmation and waiting state | yes | JVM tests with fake laptop | yes |
+| Android send and receive with resume, SHA-256 before completion | yes | JVM tests (resume, drop, stale offset, checksum, approval, decline, cancel) | yes |
+| Android job list: progress, speed, time remaining, pause, resume, cancel, interrupted state | yes | JVM tests for runner and text helpers. **Not run on a device** | yes |
+| Android foreground service (dataSync, notification, stop when idle, Android 15 timeout pauses work) | yes | build only | yes |
+| Android background and process-death recovery | yes (job history reloads, in-flight jobs marked interrupted) | JVM tests with reload simulated | yes, with real process death |
+| Windows Firewall rule | **not automatic** (needs admin). The app shows the command | read-only check parser tested | yes |
+
+## Universal Device Hub (Phase 1: architecture only)
+
+| Area | Status |
+|---|---|
+| Device model, capability enum, connection state, battery reading (`devicehub/DeviceModel.kt`) | implemented, unit tested |
+| Compatibility registry with SUPPORTED / PARTIAL / UNSUPPORTED and NOT_TESTED / UNIT_TESTED / EMULATOR_TESTED / PHYSICALLY_TESTED (`CompatibilityRegistry.kt`) | implemented, unit tested |
+| Adapter contract and hub (discovery, connect, disconnect, battery, error isolation) | implemented, unit tested with fakes. **No hardware adapter is registered yet** |
+| Bluetooth classic, BLE, GATT, A2DP, HFP, AVRCP, Health Connect, Windows Bluetooth | **not implemented** (Phases 2, 3, 4, 6) |
+| Vendor SDKs (Samsung, Fitbit, Garmin) | investigation complete, see `docs/VENDOR_API_COMPARISON.md`. **No accounts created, no applications registered, no integration built.** Recommendations await your decision |
+| Samsung Health Data SDK feasibility | study complete from official docs (`docs/VENDOR_API_COMPARISON.md` section 2A). **Verified from docs:** developer mode without registration, Android 10+, Samsung Health 6.30.2+, sleep and heart-rate reads, aggregate steps. **Unverified:** timestamps and offset fields, Galaxy Watch model list, sync behaviour, SDK licence, whether a Samsung account is needed. **Not tested:** everything on hardware (no phone with Samsung Health, no Galaxy Watch, SDK not downloaded). PoC not started, pending approval of the SDK download and hardware |
+| Samsung adapter | **design stage only.** Design in `docs/VENDOR_API_COMPARISON.md` section 2A-1. No code, no SDK file, no dependency added. Blocked on: SDK file from the owner, licence review, and physical hardware (phone with Samsung Health 6.30.2+, Galaxy Watch4+). Nothing physically tested |
+| Fitbit and Garmin | on hold. No accounts, no applications, no registrations. Documentation of questions and requirements in `docs/VENDOR_API_COMPARISON.md` sections 2C and 2D |
+| Vendor findings that change the plan | (1) The legacy Fitbit Web API was turned off on 2 Nov 2026 per Google; any Fitbit work must use the Google Health API with restricted-scope review. (2) Garmin application status is conflicting and unverified. (3) Samsung partner-approval criteria are not stated |
+| Physical Bluetooth testing | none done |
+
+## Not implemented
+
+- Wi-Fi Direct and BLE (no code).
+- Verified mDNS / NSD discovery on a real network (code exists on both sides; not tested on hardware).
+- Wi-Fi Direct and BLE (no code).
+- Android notification mirroring to Windows, notification dismissal sync, incoming-call alerts, call actions.
+- Real wearable, health, earbud or audio device integrations.
+- Realtime transfer events.
+- Production deployment (no hosting, no production database, no domain).
+- Play Store / Windows release packaging.
+- Argon2 password hashing (the backend uses bcryptjs; see `docs/SECURITY.md`).
+- shadcn/ui components (the frontend uses project-owned components).
+- Offline-state UI on the website.
+
+## Known bugs and gaps
+
+- Backend default `CORS_ORIGINS` only allows `http://localhost:3000`. Development on other ports needs an override.
+- Stale-session sweeper, pairing-token expiry, the 416 range case, and suffix ranges are not covered by tests (see `docs/API.md`).
+- The shell-level `DATABASE_URL` on this Windows machine points at a remote Neon database. NEXORA commands are protected by `backend/scripts/db-run.cjs`, which only permits `localhost`. The Windows variable itself has not been removed; that is the owner's decision.
+- Android Gradle results are verified by CI only; the APK has not been installed on a device.
+
+## Blockers
+
+- Physical device testing needs a phone and laptop available together.
+- Branch protection needs a decision: it is now free (repository is public), but has not been enabled.
+- Hosting requires approval of providers and monthly cost. See `docs/HOSTING_COMPARISON.md`.
+
+## Next milestones
+
+1. **Two-device LAN test** in `docs/PHYSICAL_DEVICE_TESTING.md` and `docs/DEVICE_COMPATIBILITY.md`. Nothing in the LAN feature is device-verified yet.
+2. Run the desktop Local network screen in the Tauri window and the Android Nearby tab on an emulator or phone, and record the results.
+3. Document and enable branch protection on `main` and `develop` (now possible on the public repository).
+4. Build and smoke-test the Windows installer (`npm run tauri build`).
+5. Realtime transfer events from the transfers module.
+6. Real notification mirroring (Android → backend → Windows), after the transport is decided.
+7. Hosting: approve a provider and deploy staging.

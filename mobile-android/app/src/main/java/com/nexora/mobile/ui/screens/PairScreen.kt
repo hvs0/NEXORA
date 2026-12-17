@@ -139,7 +139,7 @@ fun PairScreen(container: AppContainer) {
  * decides what to do with it. [enabled] = false pauses analysis while a request is in flight.
  */
 @Composable
-private fun QrScanner(enabled: Boolean, onCode: (String) -> Unit) {
+internal fun QrScanner(enabled: Boolean, onCode: (String) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnCode by rememberUpdatedState(onCode)
