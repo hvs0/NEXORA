@@ -100,7 +100,8 @@ No test in the repository exercises a physical phone, a real Wi-Fi network, or W
 | Compatibility registry with SUPPORTED / PARTIAL / UNSUPPORTED and NOT_TESTED / UNIT_TESTED / EMULATOR_TESTED / PHYSICALLY_TESTED (`CompatibilityRegistry.kt`) | implemented, unit tested |
 | Adapter contract and hub (discovery, connect, disconnect, battery, error isolation) | implemented, unit tested with fakes. **No hardware adapter is registered yet** |
 | Bluetooth classic, BLE, GATT, A2DP, HFP, AVRCP, Health Connect, Windows Bluetooth | **not implemented** (Phases 2, 3, 4, 6) |
-| Vendor SDKs (Samsung, Fitbit, Garmin) | not approved. Investigation pending. No accounts created |
+| Vendor SDKs (Samsung, Fitbit, Garmin) | investigation complete, see `docs/VENDOR_API_COMPARISON.md`. **No accounts created, no applications registered, no integration built.** Recommendations await your decision |
+| Vendor findings that change the plan | (1) The legacy Fitbit Web API was turned off on 2 Nov 2026 per Google; any Fitbit work must use the Google Health API with restricted-scope review. (2) Garmin application status is conflicting and unverified. (3) Samsung partner-approval criteria are not stated |
 | Physical Bluetooth testing | none done |
 
 ## Not implemented
