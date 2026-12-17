@@ -13,24 +13,6 @@ Files can move in two ways: through the NEXORA server, or directly over the loca
 
 > **Keep this file current.** Any change to a feature, screen, setup step or screenshot must update this README in the same pull request.
 
-## Contents
-
-- [Features](#features)
-- [Screenshots](#screenshots)
-- [Architecture](#architecture)
-- [Backend API](#backend-api)
-- [Website](#website)
-- [Windows desktop app](#windows-desktop-app)
-- [Android app](#android-app)
-- [Pairing](#pairing)
-- [Local network transfer](#local-network-transfer)
-- [Device Hub, Samsung, Fitbit and Garmin](#device-hub-samsung-fitbit-and-garmin)
-- [Repository layout](#repository-layout)
-- [Requirements](#requirements)
-- [Setup](#setup)
-- [Tests](#tests)
-- [License](#license)
-
 ## Features
 
 | Area | What it does | State |
