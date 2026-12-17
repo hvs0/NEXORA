@@ -158,6 +158,8 @@ function PairingCard({
   lanRunning,
 }: RunProps & { pending: PendingPairing[]; busy: boolean; onChanged: () => void; lanRunning: boolean }) {
   const [qr, setQr] = useState<string | null>(null);
+  const [codeText, setCodeText] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [addresses, setAddresses] = useState<string[]>([]);
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -185,6 +187,8 @@ function PairingCard({
             void run(async () => {
               const code = await lan.beginPairing();
               setQr(await QRCode.toDataURL(code.payload, { width: 240, margin: 2 }));
+              setCodeText(code.payload);
+              setCopied(false);
               setAddresses(code.addresses);
               setExpiresAt(Date.now() + code.expiresInSeconds * 1000);
             })
@@ -200,6 +204,31 @@ function PairingCard({
           <p className="muted small">
             Expires in {formatCountdown(remaining)} · addresses in code: {addresses.join(', ')}
           </p>
+          {codeText ? (
+            <details>
+              <summary className="small">Can't scan? Type this code on the phone instead</summary>
+              <textarea
+                readOnly
+                className="mono small"
+                rows={4}
+                style={{ width: '100%' }}
+                value={codeText}
+                aria-label="Pairing code text"
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <div className="row">
+                <Button
+                  onClick={() => {
+                    if (codeText) {
+                      void navigator.clipboard.writeText(codeText).then(() => setCopied(true));
+                    }
+                  }}
+                >
+                  {copied ? 'Copied' : 'Copy code'}
+                </Button>
+              </div>
+            </details>
+          ) : null}
         </div>
       ) : null}
       {expired ? <p className="muted small">That code has expired. Show a new one to pair.</p> : null}

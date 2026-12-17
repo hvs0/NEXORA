@@ -22,6 +22,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -106,6 +107,7 @@ fun NearbyScreen(container: AppContainer) {
     var message by remember { mutableStateOf<String?>(null) }
     var scanning by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<LanPairingPayload?>(null) }
+    var typedCode by remember { mutableStateOf("") }
     var pairWaiting by remember { mutableStateOf(false) }
     var sendTo by remember { mutableStateOf<String?>(null) }
     val offers = remember { mutableStateMapOf<String, List<LanOffer>>() }
@@ -303,6 +305,27 @@ fun NearbyScreen(container: AppContainer) {
                 }
                 else -> {
                     Button(onClick = { scanning = true; message = null }, modifier = Modifier.fillMaxWidth()) { Text("Scan pairing code") }
+                    Text("Can't scan? Paste the code text shown on the laptop.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = typedCode,
+                        onValueChange = { typedCode = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        label = { Text("Pairing code text") },
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                pending = LanQrPayload.parse(typedCode)
+                                typedCode = ""
+                                message = null
+                            } catch (e: InvalidLanPayloadException) {
+                                message = e.message
+                            }
+                        },
+                        enabled = typedCode.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Use typed code") }
                 }
             }
 
