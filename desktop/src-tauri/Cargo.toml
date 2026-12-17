@@ -21,8 +21,20 @@ serde_json = "1"
 sha2 = "0.10"
 hex = "0.4"
 keyring = { version = "3", features = ["windows-native"] }
-reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream", "json"] }
-tokio = { version = "1", features = ["fs", "io-util", "rt-multi-thread", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "rustls-tls", "stream", "json"] }
+axum = { version = "0.7", default-features = false, features = ["tokio", "http1", "json", "query"] }
+axum-server = { version = "0.7", features = ["tls-rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = "0.13"
+hmac = "0.12"
+subtle = "2"
+rand = "0.8"
+base64 = "0.22"
+mdns-sd = "0.11"
+rustls-pemfile = "2"
+local-ip-address = "0.6"
+tokio-util = { version = "0.7", features = ["io"] }
+tokio = { version = "1", features = ["fs", "io-util", "rt-multi-thread", "macros", "net", "time", "sync"] }
 thiserror = "2"
 futures-util = "0.3"
 

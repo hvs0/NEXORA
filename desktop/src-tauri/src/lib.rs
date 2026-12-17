@@ -1,13 +1,14 @@
 mod api;
 mod error;
 mod files;
+mod lan;
 mod secrets;
 mod settings;
 mod transfers;
 
 use api::{authorization_value, ensure_ok, send_json, ApiResponse, AuthKind};
 use error::{AppError, AppResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use settings::Settings;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WindowEvent};
 use transfers::UploadOutcome;
+use lan::{identity, runtime::{self, LanService, LanStatus, PairingQr}, pairing::DeviceRecord, store::Offer};
 
 pub struct AppState {
     settings_path: PathBuf,
@@ -30,6 +32,102 @@ impl AppState {
     fn background_mode(&self) -> bool {
         self.settings.lock().map(|s| s.background_mode).unwrap_or(false)
     }
+}
+
+// ---------- LAN (offline) transfer ----------
+
+pub struct LanState(pub LanService);
+
+fn lan_err(e: lan::error::LanError) -> AppError {
+    AppError::msg(format!("LAN transfer error: {e:?}"))
+}
+
+/// Loads the laptop's TLS identity from Credential Manager, or creates one on first run.
+fn load_or_create_lan_identity() -> AppResult<identity::Identity> {
+    if let Some((cert_pem, key_pem)) = secrets::load_lan_identity()? {
+        let fingerprint = identity::fingerprint_of_pem(&cert_pem).map_err(lan_err)?;
+        return Ok(identity::Identity { cert_pem, key_pem, fingerprint });
+    }
+    let created = identity::generate().map_err(lan_err)?;
+    secrets::store_lan_identity(&created.cert_pem, &created.key_pem)?;
+    Ok(created)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OfferFileView {
+    file_id: String,
+    name: String,
+    size: u64,
+    sha256: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OfferView {
+    offer_id: String,
+    device_id: String,
+    files: Vec<OfferFileView>,
+}
+
+impl From<Offer> for OfferView {
+    fn from(o: Offer) -> Self {
+        OfferView {
+            offer_id: o.id,
+            device_id: o.device_id,
+            files: o
+                .files
+                .into_iter()
+                .map(|f| OfferFileView { file_id: f.id, name: f.name, size: f.size, sha256: f.sha256 })
+                .collect(),
+        }
+    }
+}
+
+#[tauri::command]
+fn lan_status(lan: tauri::State<'_, LanState>) -> LanStatus {
+    lan.0.status()
+}
+
+#[tauri::command]
+async fn lan_start(lan: tauri::State<'_, LanState>) -> AppResult<LanStatus> {
+    lan.0.start().await.map_err(lan_err)
+}
+
+#[tauri::command]
+fn lan_stop(lan: tauri::State<'_, LanState>) -> AppResult<LanStatus> {
+    lan.0.stop().map_err(lan_err)?;
+    Ok(lan.0.status())
+}
+
+#[tauri::command]
+fn lan_begin_pairing(lan: tauri::State<'_, LanState>) -> AppResult<PairingQr> {
+    lan.0.begin_pairing(&runtime::primary_lan_addresses()).map_err(lan_err)
+}
+
+#[tauri::command]
+fn lan_devices(lan: tauri::State<'_, LanState>) -> AppResult<Vec<DeviceRecord>> {
+    lan.0.devices().map_err(lan_err)
+}
+
+#[tauri::command]
+async fn lan_revoke_device(lan: tauri::State<'_, LanState>, device_id: String) -> AppResult<bool> {
+    lan.0.revoke(&device_id).await.map_err(lan_err)
+}
+
+/// Offers files from this laptop to one paired device. Paths come from the desktop file picker.
+#[tauri::command]
+async fn lan_offer_files(lan: tauri::State<'_, LanState>, device_id: String, paths: Vec<String>) -> AppResult<OfferView> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    if paths.iter().any(|p| !p.is_absolute()) {
+        return Err(AppError::msg("Offered files must be chosen with the file picker"));
+    }
+    lan.0.offer(&device_id, paths).await.map(OfferView::from).map_err(lan_err)
+}
+
+#[tauri::command]
+async fn lan_cancel_offer(lan: tauri::State<'_, LanState>, device_id: String, offer_id: String) -> AppResult<()> {
+    lan.0.cancel_offer(&device_id, &offer_id).await.map_err(lan_err)
 }
 
 // ---------- settings ----------
@@ -234,6 +332,11 @@ pub fn run() {
                 .timeout(std::time::Duration::from_secs(60))
                 .build()
                 .map_err(|e| e.to_string())?;
+            let lan_identity = load_or_create_lan_identity().map_err(|e| e.to_string())?;
+            let inbox = app.path().download_dir().map_err(|e| e.to_string())?.join("NEXORA");
+            let device_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "NEXORA laptop".to_string());
+            let lan = LanService::open(&dir, inbox, &device_name, lan_identity).map_err(|e| format!("{e:?}"))?;
+            app.manage(LanState(lan));
             app.manage(AppState { settings_path, settings: Mutex::new(settings), http });
             setup_tray(app.handle())?;
             if std::env::args().any(|a| a == "--minimized") {
@@ -265,6 +368,14 @@ pub fn run() {
             hash_file,
             upload_file,
             download_file,
+            lan_status,
+            lan_start,
+            lan_stop,
+            lan_begin_pairing,
+            lan_devices,
+            lan_revoke_device,
+            lan_offer_files,
+            lan_cancel_offer,
         ])
         .build(tauri::generate_context!())
         .expect("error while building NEXORA desktop");
