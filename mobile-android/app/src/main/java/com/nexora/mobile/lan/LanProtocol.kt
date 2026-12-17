@@ -13,6 +13,7 @@ import javax.crypto.spec.SecretKeySpec
 /** Constants and rules of the offline LAN protocol. See docs/LAN_PROTOCOL.md. */
 object LanProtocol {
     const val VERSION = 1
+    const val DEFAULT_PORT = 47823
     const val APP = "nexora-lan"
     const val SERVICE_TYPE = "_nexora-lan._tcp."
     const val CHUNK_BYTES = 8 * 1024 * 1024

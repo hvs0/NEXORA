@@ -5,7 +5,7 @@ use crate::lan::{
     identity::{self, Identity},
     pairing::{compute_proof, DeviceRegistry, PairingState, PAIR_TTL},
     server::{self, parse_range, Shared, SharedRef},
-    store::{Store, TransferState, MAX_CHUNK_BYTES},
+    store::{FileSpec, Store, TransferState, MAX_CHUNK_BYTES},
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use reqwest::{header, StatusCode};
@@ -105,6 +105,7 @@ async fn start() -> Fixture {
         device_name: "Test Laptop".into(),
         fingerprint: id.fingerprint.clone(),
         pairing: Mutex::new(PairingState::default()),
+        pair_requests: Mutex::new(Default::default()),
         registry: Mutex::new(DeviceRegistry::in_memory()),
         store: Store::new(root.join("inbox"), root.join("partial")),
     });
@@ -139,9 +140,15 @@ async fn pair(f: &Fixture, device_id: &str, name: &str) -> String {
         .send()
         .await
         .expect("pair request");
-    assert_eq!(resp.status(), StatusCode::CREATED, "pairing should succeed");
+    assert_eq!(resp.status(), StatusCode::ACCEPTED, "a valid proof opens a request, it does not trust yet");
     let body: Value = resp.json().await.unwrap();
-    body["token"].as_str().unwrap().to_string()
+    let rid = body["requestId"].as_str().unwrap().to_string();
+    // The laptop user confirms on screen; only then does the phone receive its token.
+    assert_eq!(crate::lan::server::confirm_pairing(&f.shared, &rid).unwrap(), device_id);
+    let polled = f.client.get(format!("{}/pair/{rid}", f.base)).send().await.unwrap();
+    assert_eq!(polled.status(), StatusCode::OK);
+    let token: Value = polled.json().await.unwrap();
+    token["token"].as_str().unwrap().to_string()
 }
 
 fn auth(device: &str, token: &str) -> String {
@@ -195,9 +202,16 @@ async fn offset_of(f: &Fixture, device: &str, token: &str, tid: &str, fid: &str)
     v["bytesReceived"].as_u64().unwrap()
 }
 
-/// Creates a single-file transfer and returns (transferId, fileId).
+/// The laptop user accepts a pending transfer (what the desktop UI does).
+async fn approve(f: &Fixture, tid: &str) {
+    f.shared.store.decide(tid, true).await.expect("accept pending transfer");
+}
+
+/// Creates a single-file transfer that the laptop user has accepted, and returns (transferId, fileId).
+/// Tests of the approval step itself use `create_pending` instead.
 async fn create_one(f: &Fixture, device: &str, token: &str, name: &str, bytes: &[u8]) -> (String, String) {
     let created: Value = create_transfer(f, device, token, vec![(name, bytes)]).await.json().await.unwrap();
+    approve(f, created["transferId"].as_str().unwrap()).await;
     (
         created["transferId"].as_str().unwrap().to_string(),
         created["files"][0]["fileId"].as_str().unwrap().to_string(),
@@ -259,7 +273,7 @@ async fn reused_ticket_is_refused() {
     let proof = compute_proof(&secret, PHONE_A, &f.fingerprint);
     let body = json!({ "deviceId": PHONE_A, "deviceName": "A", "proof": proof });
     let first = f.client.post(format!("{}/pair", f.base)).json(&body).send().await.unwrap();
-    assert_eq!(first.status(), StatusCode::CREATED);
+    assert_eq!(first.status(), StatusCode::ACCEPTED);
     let second = f.client.post(format!("{}/pair", f.base)).json(&body).send().await.unwrap();
     assert_eq!(second.status(), StatusCode::GONE);
 }
@@ -498,6 +512,7 @@ async fn traversal_names_are_reduced_to_a_leaf_inside_the_inbox() {
     assert_eq!(created["files"][0]["name"], "escape.txt");
     let tid = created["transferId"].as_str().unwrap().to_string();
     let fid = created["files"][0]["fileId"].as_str().unwrap().to_string();
+    approve(&f, &tid).await;
     assert!(put_chunk(&f, PHONE_A, &token, &tid, &fid, 0, data).await.status().is_success());
     assert!(inbox(&f).join("escape.txt").exists());
     // Nothing may be written above the inbox.
@@ -686,7 +701,8 @@ async fn cancelled_transfer_stops_accepting_chunks_and_removes_partial_data() {
     let after = put_chunk(&f, PHONE_A, &token, &tid, &fid, 2000, data[2000..].to_vec()).await;
     assert_eq!(after.status(), StatusCode::BAD_REQUEST);
     assert!(!inbox(&f).join("c.bin").exists());
-    assert!(!f.root.join("partial").join(&tid).exists(), "partial data is removed on cancel");
+    // The partial bytes are gone; only the small manifest remains, so the cancel shows in history.
+    assert!(!f.root.join("partial").join(&tid).join("0.part").exists(), "partial bytes are removed on cancel");
 }
 
 // ---------- pure helpers ----------
@@ -735,18 +751,29 @@ fn fingerprint_from_pem_matches_generated_identity() {
     assert_eq!(identity::fingerprint_of_pem(&id.cert_pem).unwrap(), id.fingerprint);
 }
 
+#[test]
+fn qr_payload_contains_pairing_material_but_no_device_token() {
+    let id = identity::generate().unwrap();
+    let addrs: Vec<std::net::IpAddr> = vec!["192.168.1.10".parse().unwrap()];
+    let payload = crate::lan::runtime::pairing_payload(DESKTOP_ID, "Test PC", &id.fingerprint, "c2VjcmV0", &addrs, 47823);
+    assert_eq!(payload["app"], "nexora-lan");
+    assert_eq!(payload["fp"], id.fingerprint);
+    assert_eq!(payload["port"], 47823);
+    assert_eq!(payload["addrs"], json!(["192.168.1.10"]));
+    assert!(payload.get("token").is_none(), "the QR code must never carry a device token");
+}
+
 #[tokio::test]
-async fn qr_payload_contains_pairing_material_but_no_device_token() {
+async fn laptop_service_refuses_to_open_pairing_while_not_listening() {
     let dir = tempfile::tempdir().unwrap();
     let id = identity::generate().unwrap();
-    let svc = crate::lan::runtime::LanService::open(dir.path(), dir.path().join("inbox"), "Test PC", id.clone()).unwrap();
-    let qr = svc.begin_pairing(&["192.168.1.10".parse().unwrap()]).unwrap();
-    let v: Value = serde_json::from_str(&qr.payload).unwrap();
-    assert_eq!(v["app"], "nexora-lan");
-    assert_eq!(v["fp"], id.fingerprint);
-    assert_eq!(v["port"], 47823);
-    assert!(v["secret"].as_str().unwrap().len() >= 40);
-    assert_eq!(qr.expires_in_seconds, 120);
+    let svc = crate::lan::runtime::LanService::open_for_test(dir.path(), id, free_port()).unwrap();
+    let err = svc.begin_pairing().await.unwrap_err();
+    assert_eq!(err, LanError::NotListening);
+}
+
+fn free_port() -> u16 {
+    free_addr().port()
 }
 
 #[tokio::test]
@@ -754,7 +781,7 @@ async fn paired_devices_and_device_id_survive_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let id = identity::generate().unwrap();
     let first = crate::lan::runtime::LanService::open(dir.path(), dir.path().join("inbox"), "Test PC", id.clone()).unwrap();
-    let device_id = first.status().device_id;
+    let device_id = first.status().await.device_id;
 
     // Pair a phone through the registry the service owns.
     let token = {
@@ -764,7 +791,7 @@ async fn paired_devices_and_device_id_survive_a_restart() {
     drop(first);
 
     let second = crate::lan::runtime::LanService::open(dir.path(), dir.path().join("inbox"), "Test PC", id).unwrap();
-    assert_eq!(second.status().device_id, device_id, "the laptop keeps its id across restarts");
+    assert_eq!(second.status().await.device_id, device_id, "the laptop keeps its id across restarts");
     let devices = second.devices().unwrap();
     assert!(devices.iter().any(|d| d.id == PHONE_A && !d.revoked));
     assert!(second.devices_for_test().authenticate(PHONE_A, &token), "the paired token still works after restart");
@@ -781,4 +808,354 @@ fn proof_matches_reference_vector() {
         compute_proof(&secret, "phone-aaaa-0001", &"ab".repeat(32)),
         "7b11f3e96e5e64b1bc5f05d27a172854621bd7815b3eaebd33d209cfe6560c5d"
     );
+}
+
+// ---------- approval, pairing confirmation, peer and interface checks (Phase 4 and 5) ----------
+
+use crate::lan::store::{Store as LanStore, APPROVAL_TTL_SECS};
+use axum::{
+    body::Body,
+    extract::ConnectInfo,
+    http::{Request as HttpRequest, StatusCode as HttpStatus},
+};
+use tower::ServiceExt;
+
+async fn create_pending(f: &Fixture, device: &str, token: &str, name: &str, bytes: &[u8]) -> (String, String) {
+    let resp = create_transfer(f, device, token, vec![(name, bytes)]).await;
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["status"], "awaiting_approval");
+    (body["transferId"].as_str().unwrap().to_string(), body["files"][0]["fileId"].as_str().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn upload_is_refused_until_the_laptop_user_approves() {
+    let f = start().await;
+    let token = pair(&f, PHONE_A, "Phone A").await;
+    let bytes = sample(5_000, 11);
+    let (tid, fid) = create_pending(&f, PHONE_A, &token, "approved.bin", &bytes).await;
+
+    let refused = put_chunk(&f, PHONE_A, &token, &tid, &fid, 0, bytes.clone()).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert_eq!(refused.json::<Value>().await.unwrap()["error"], "awaiting_approval");
+    assert_eq!(offset_of(&f, PHONE_A, &token, &tid, &fid).await, 0, "nothing is stored before approval");
+
+    let status: Value = f
+        .client
+        .get(format!("{}/transfers/{tid}", f.base))
+        .header(header::AUTHORIZATION, auth(PHONE_A, &token))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["status"], "awaiting_approval");
+
+    approve(&f, &tid).await;
+    let ok = put_chunk(&f, PHONE_A, &token, &tid, &fid, 0, bytes.clone()).await;
+    assert!(ok.status().is_success());
+    assert_eq!(std::fs::read(inbox(&f).join("approved.bin")).unwrap(), bytes);
+}
+
+#[tokio::test]
+async fn declined_transfer_accepts_no_bytes_and_keeps_nothing() {
+    let f = start().await;
+    let token = pair(&f, PHONE_A, "Phone A").await;
+    let bytes = sample(2_000, 12);
+    let (tid, fid) = create_pending(&f, PHONE_A, &token, "nope.bin", &bytes).await;
+
+    assert!(f.shared.store.decide(&tid, false).await.is_ok());
+    let resp = put_chunk(&f, PHONE_A, &token, &tid, &fid, 0, bytes.clone()).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(resp.json::<Value>().await.unwrap()["error"], "transfer_declined");
+    assert!(!inbox(&f).join("nope.bin").exists());
+
+    let status: Value = f
+        .client
+        .get(format!("{}/transfers/{tid}", f.base))
+        .header(header::AUTHORIZATION, auth(PHONE_A, &token))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["status"], "declined");
+}
+
+#[tokio::test]
+async fn unanswered_transfer_request_expires_and_is_declined() {
+    let f = start().await;
+    let token = pair(&f, PHONE_A, "Phone A").await;
+    let bytes = sample(1_000, 13);
+    let (tid, fid) = create_pending(&f, PHONE_A, &token, "late.bin", &bytes).await;
+
+    f.shared.store.backdate_for_test(&tid, APPROVAL_TTL_SECS + 1).await;
+    let resp = put_chunk(&f, PHONE_A, &token, &tid, &fid, 0, bytes).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "an expired request can no longer be approved");
+    assert_eq!(resp.json::<Value>().await.unwrap()["error"], "transfer_declined");
+}
+
+#[tokio::test]
+async fn pairing_waits_for_confirmation_and_can_be_declined() {
+    let f = start().await;
+    let secret_b64 = f.shared.pairing.lock().unwrap().begin(Instant::now());
+    let secret = URL_SAFE_NO_PAD.decode(secret_b64).unwrap();
+    let proof = compute_proof(&secret, PHONE_A, &f.fingerprint);
+    let resp = f
+        .client
+        .post(format!("{}/pair", f.base))
+        .json(&json!({ "deviceId": PHONE_A, "deviceName": "Phone A", "proof": proof }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    let rid = resp.json::<Value>().await.unwrap()["requestId"].as_str().unwrap().to_string();
+
+    let waiting = f.client.get(format!("{}/pair/{rid}", f.base)).send().await.unwrap();
+    assert_eq!(waiting.status(), StatusCode::ACCEPTED);
+    assert_eq!(waiting.json::<Value>().await.unwrap()["status"], "awaiting_confirmation");
+    assert!(f.shared.registry.lock().unwrap().list().is_empty(), "a valid proof alone must not register a device");
+
+    crate::lan::server::decline_pairing(&f.shared, &rid).unwrap();
+    let declined = f.client.get(format!("{}/pair/{rid}", f.base)).send().await.unwrap();
+    assert_eq!(declined.status(), StatusCode::FORBIDDEN);
+    assert_eq!(declined.json::<Value>().await.unwrap()["error"], "pairing_declined");
+    assert!(f.shared.registry.lock().unwrap().list().is_empty());
+}
+
+#[tokio::test]
+async fn pairing_token_is_handed_over_once_and_unknown_requests_are_gone() {
+    let f = start().await;
+    let token = pair(&f, PHONE_A, "Phone A").await;
+    assert!(f.shared.registry.lock().unwrap().authenticate(PHONE_A, &token));
+
+    // The request is spent: the token has already left the server.
+    let unknown = f.client.get(format!("{}/pair/{}", f.base, "00".repeat(16))).send().await.unwrap();
+    assert_eq!(unknown.status(), StatusCode::GONE);
+}
+
+#[tokio::test]
+async fn a_pending_pairing_request_is_visible_to_the_laptop_with_no_secret() {
+    let f = start().await;
+    let secret_b64 = f.shared.pairing.lock().unwrap().begin(Instant::now());
+    let secret = URL_SAFE_NO_PAD.decode(secret_b64.clone()).unwrap();
+    let proof = compute_proof(&secret, PHONE_B, &f.fingerprint);
+    let resp = f
+        .client
+        .post(format!("{}/pair", f.base))
+        .json(&json!({ "deviceId": PHONE_B, "deviceName": "Phone B", "proof": proof }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    let pending = f.shared.pair_requests.lock().unwrap().pending(Instant::now());
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].device_name, "Phone B");
+    let as_json = serde_json::to_string(&pending).unwrap();
+    assert!(!as_json.contains(&secret_b64), "the UI list never contains the pairing secret");
+}
+
+#[tokio::test]
+async fn peer_outside_the_local_network_is_refused_and_unknown_peers_fail_closed() {
+    let f = start().await;
+    let router = server::router(f.shared.clone());
+    let request = |peer: Option<SocketAddr>| {
+        let mut req = HttpRequest::builder().uri("/lan/v1/info").body(Body::empty()).unwrap();
+        if let Some(addr) = peer {
+            req.extensions_mut().insert(ConnectInfo(addr));
+        }
+        req
+    };
+
+    let public = router.clone().oneshot(request(Some("8.8.8.8:5000".parse().unwrap()))).await.unwrap();
+    assert_eq!(public.status(), HttpStatus::FORBIDDEN);
+    let body = axum::body::to_bytes(public.into_body(), 4096).await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("peer_not_local"));
+
+    let lan = router.clone().oneshot(request(Some("192.168.1.20:5000".parse().unwrap()))).await.unwrap();
+    assert_eq!(lan.status(), HttpStatus::OK, "a private-network peer is served");
+
+    let loopback = router.clone().oneshot(request(Some("127.0.0.1:5000".parse().unwrap()))).await.unwrap();
+    assert_eq!(loopback.status(), HttpStatus::OK, "loopback is served for local tools");
+
+    let unknown = router.oneshot(request(None)).await.unwrap();
+    assert_eq!(unknown.status(), HttpStatus::FORBIDDEN, "no known peer address means refused");
+}
+
+#[tokio::test]
+async fn large_file_uploads_in_many_chunks_and_downloads_back_intact() {
+    let f = start().await;
+    let token = pair(&f, PHONE_A, "Phone A").await;
+    // 40 MiB plus a few bytes: six chunks, the last one short.
+    let bytes = sample(40 * 1024 * 1024 + 123, 21);
+    upload_all(&f, PHONE_A, &token, "large.bin", &bytes, 8 * 1024 * 1024).await;
+    let saved = std::fs::read(inbox(&f).join("large.bin")).unwrap();
+    assert_eq!(sha_hex(&saved), sha_hex(&bytes), "the saved file matches byte for byte");
+
+    // Laptop -> phone: offer the saved file and download a range from the middle.
+    let offer = f.shared.store.create_offer(PHONE_A, vec![inbox(&f).join("large.bin")]).await.unwrap();
+    let url = format!("{}/offers/{}/files/{}/content", f.base, offer.id, offer.files[0].id);
+    let start_at = 12_345_678u64;
+    let part = f
+        .client
+        .get(&url)
+        .header(header::AUTHORIZATION, auth(PHONE_A, &token))
+        .header(header::RANGE, format!("bytes={start_at}-"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.bytes().await.unwrap().as_ref(), &bytes[start_at as usize..]);
+}
+
+#[tokio::test]
+async fn two_phones_transfer_at_the_same_time_and_cannot_see_each_other() {
+    let f = start().await;
+    let token_a = pair(&f, PHONE_A, "Phone A").await;
+    let token_b = pair(&f, PHONE_B, "Phone B").await;
+    let a = sample(3_000_000, 31);
+    let b = sample(2_500_000, 32);
+    let (tid_a, fid_a) = create_pending(&f, PHONE_A, &token_a, "from-a.bin", &a).await;
+    let (tid_b, fid_b) = create_pending(&f, PHONE_B, &token_b, "from-b.bin", &b).await;
+    approve(&f, &tid_a).await;
+    approve(&f, &tid_b).await;
+
+    // Interleave chunks from both phones.
+    for i in 0..3u64 {
+        let lo = (i * 1_000_000) as usize;
+        let hi = ((i + 1) * 1_000_000) as usize;
+        let r = put_chunk(&f, PHONE_A, &token_a, &tid_a, &fid_a, lo as u64, a[lo..hi].to_vec()).await;
+        assert!(r.status().is_success());
+        if hi <= b.len() {
+            let r = put_chunk(&f, PHONE_B, &token_b, &tid_b, &fid_b, lo as u64, b[lo..hi].to_vec()).await;
+            assert!(r.status().is_success());
+        }
+    }
+    // Phone A's file (3,000,000 bytes) was completed by its third chunk. Phone B still needs its tail.
+    let r = put_chunk(&f, PHONE_B, &token_b, &tid_b, &fid_b, 2_000_000, b[2_000_000..].to_vec()).await;
+    assert!(r.status().is_success());
+    assert_eq!(std::fs::read(inbox(&f).join("from-a.bin")).unwrap(), a);
+    assert_eq!(std::fs::read(inbox(&f).join("from-b.bin")).unwrap(), b);
+
+    // Phone B cannot reach phone A's transfer.
+    let peek = f
+        .client
+        .get(format!("{}/transfers/{tid_a}", f.base))
+        .header(header::AUTHORIZATION, auth(PHONE_B, &token_b))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(peek.status(), StatusCode::NOT_FOUND);
+
+    // An offer for phone A is not listed for phone B.
+    let src = write_source(&f.root, "for-a.txt", b"private");
+    f.shared.store.create_offer(PHONE_A, vec![src]).await.unwrap();
+    let listed_b: Value = f
+        .client
+        .get(format!("{}/offers", f.base))
+        .header(header::AUTHORIZATION, auth(PHONE_B, &token_b))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(listed_b["offers"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn pending_requests_do_not_survive_a_restart_but_finished_ones_stay_in_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("inbox");
+    let partial = dir.path().join("partial");
+    let (pending_id, done_id) = {
+        let store = LanStore::new(inbox.clone(), partial.clone());
+        let pending = store
+            .create_incoming(PHONE_A, vec![FileSpec { name: "p.bin".into(), size: 3, sha256: sha_hex(b"abc") }])
+            .await
+            .unwrap();
+        let done = store
+            .create_incoming(PHONE_A, vec![FileSpec { name: "d.bin".into(), size: 3, sha256: sha_hex(b"abc") }])
+            .await
+            .unwrap();
+        store.decide(&done.id, true).await.unwrap();
+        store.append(PHONE_A, &done.id, &done.files[0].id, 0, b"abc").await.unwrap();
+        (pending.id, done.id)
+    };
+
+    // Restart: a fresh store reads the same folders.
+    let store = LanStore::new(inbox, partial);
+    store.load_persisted().await.unwrap();
+    let snapshot = store.incoming_snapshot().await;
+    let state_of = |id: &str| snapshot.iter().find(|t| t.id == id).map(|t| t.state);
+    assert_eq!(state_of(&pending_id), Some(TransferState::Declined), "nobody can answer a request from before the restart");
+    assert_eq!(state_of(&done_id), Some(TransferState::Completed), "finished transfers stay in history");
+}
+
+#[tokio::test]
+async fn bind_conflict_is_reported_and_clears_once_the_port_is_free() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = identity::generate().unwrap();
+    let port = free_port();
+    // Another program holds the port.
+    let blocker = TcpListener::bind(("127.0.0.1", port)).unwrap();
+
+    let svc = crate::lan::runtime::LanService::open_for_test(dir.path(), id, port).unwrap();
+    svc.reconcile_for_test(&["127.0.0.1".parse().unwrap()]).await;
+    let errors = svc.bind_errors_for_test().await;
+    assert_eq!(errors.len(), 1, "the failure is visible, not silent");
+    assert_eq!(errors[0].1, "port_in_use");
+    assert!(svc.listening_for_test().await.is_empty());
+
+    drop(blocker);
+    svc.reconcile_for_test(&["127.0.0.1".parse().unwrap()]).await;
+    assert!(svc.bind_errors_for_test().await.is_empty(), "the next pass retries and recovers");
+    assert_eq!(svc.listening_for_test().await, vec!["127.0.0.1".parse::<std::net::IpAddr>().unwrap()]);
+}
+
+#[tokio::test]
+async fn server_listens_only_on_local_addresses_and_follows_interface_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = identity::generate().unwrap();
+    let port = free_port();
+    let svc = crate::lan::runtime::LanService::open_for_test(dir.path(), id, port).unwrap();
+
+    // Public address on the list: never bound, never even attempted.
+    svc.reconcile_for_test(&["8.8.8.8".parse().unwrap(), "100.64.1.1".parse().unwrap()]).await;
+    assert_eq!(svc.listening_for_test().await, vec!["127.0.0.1".parse::<std::net::IpAddr>().unwrap()]);
+    assert!(svc.bind_errors_for_test().await.is_empty());
+
+    // A private address that this machine does not have: attempted, refused by the OS, reported.
+    let absent: std::net::IpAddr = "10.255.254.253".parse().unwrap();
+    svc.reconcile_for_test(&["127.0.0.1".parse().unwrap(), absent]).await;
+    let errors = svc.bind_errors_for_test().await;
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].0, absent);
+
+    // The adapter disappears from the list: the error goes away with it.
+    svc.reconcile_for_test(&["127.0.0.1".parse().unwrap()]).await;
+    assert!(svc.bind_errors_for_test().await.is_empty());
+}
+
+#[tokio::test]
+async fn private_lan_address_is_served_when_this_machine_has_one() {
+    // Uses a real private address of this machine if it has one. Without one the test says so and stops.
+    let reported = crate::lan::net::reported_addresses().unwrap_or_default();
+    let Some(lan_ip) = reported.into_iter().find(|ip| !ip.is_loopback() && crate::lan::net::is_local(*ip)) else {
+        eprintln!("private_lan_address_is_served: no private address on this machine; nothing to verify");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let id = identity::generate().unwrap();
+    let port = free_port();
+    let fingerprint = id.fingerprint.clone();
+    let svc = crate::lan::runtime::LanService::open_for_test(dir.path(), id, port).unwrap();
+    svc.reconcile_for_test(&[lan_ip]).await;
+    assert!(svc.listening_for_test().await.contains(&lan_ip), "the LAN address is bound");
+
+    let client = pinned_client(&fingerprint);
+    let resp = client.get(format!("https://{lan_ip}:{port}/lan/v1/info")).send().await.expect("LAN request");
+    assert_eq!(resp.status(), StatusCode::OK);
 }

@@ -5,6 +5,7 @@
 pub mod discovery;
 pub mod error;
 pub mod identity;
+pub mod net;
 pub mod pairing;
 pub mod runtime;
 pub mod server;

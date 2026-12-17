@@ -1,12 +1,16 @@
 # LAN Transfer Protocol (v1)
 
-Status: **implemented on the Windows laptop** (`desktop/src-tauri/src/lan/`), covered by 32 loopback tests run with `cargo test --lib`. The Android client is **not yet implemented against this protocol** (see `docs/PROJECT_STATUS.md`). Nothing here has been tested between a physical phone and laptop.
+Status: **implemented on the Windows laptop** (`desktop/src-tauri/src/lan/`), covered by 72 Rust tests run with `cargo test --lib`, including loopback tests for approval, pairing confirmation, peer refusal, large files, two phones, restart and interface changes. The Android client (`mobile-android`, `lan/`) is implemented against this protocol and covered by JVM tests against an in-memory laptop. **Nothing here has been tested between a physical phone and laptop.**
 
 This protocol never contacts the NEXORA backend or the internet.
 
 ## Transport
 
-- HTTPS on TCP port **47823** of the laptop, on all local interfaces (`0.0.0.0`).
+- HTTPS on TCP port **47823** of the laptop, bound only to **private interfaces**, never to `0.0.0.0`:
+  - loopback `127.0.0.1` (always);
+  - each local IPv4 address in `10/8`, `172.16/12`, `192.168/16` or link-local `169.254/16`.
+  - Public, CGNAT (`100.64/10`), multicast, IPv6 and every other address are never bound.
+  - The laptop re-checks its interfaces every 10 seconds, adds listeners for new private addresses and stops listening on addresses that disappear. Bind failures (port in use, blocked by permission or firewall, address unavailable) are reported in the desktop app status with a reason. They are not silent.
 - TLS with a self-signed certificate created on the laptop. Clients must **pin** the SHA-256 fingerprint of the DER certificate (`fp`). No certificate authority is used.
 - Base path: `/lan/v1`.
 
@@ -42,15 +46,27 @@ proof = HMAC-SHA256(key = secret_bytes, message = "nexora-lan-pair-v1|" + device
 
 The message binds the proof to this phone and this certificate, so a relayed proof for another certificate fails.
 
-5. On success the laptop responds `201`:
+5. A valid proof does **not** pair the phone by itself. The laptop answers `202` and the laptop user must confirm the request on screen:
 
 ```json
-{ "token": "<43 char base64url>", "deviceId": "<laptop id>", "name": "...", "fingerprint": "<fp>" }
+{ "requestId": "<id>", "status": "awaiting_confirmation" }
 ```
 
-The token is returned once. The phone stores it in the Android Keystore-backed store. The laptop stores only its SHA-256.
+6. The phone polls `GET /lan/v1/pair/{requestId}`:
+   - `202 { "status": "awaiting_confirmation" }`: keep polling.
+   - `403 pairing_declined`: the laptop user declined. Stop.
+   - `410 pairing_unavailable`: the request expired (120 seconds) or was already collected. Start again.
+   - `200 { "status": "paired", "token", "deviceId", "name", "fingerprint" }`: confirmed. The token is handed over **once**; a second poll returns `410`.
+
+The phone must also check that the `fingerprint` in the final response equals the `fp` from the QR code.
+
+The token is stored by the phone in its encrypted store. The laptop stores only its SHA-256. A pending request never contains the token.
 
 Errors: `401 unauthorized` (wrong proof), `410 pairing_unavailable` (expired, used, or no ticket), `429 pairing_locked`, `400` for malformed fields.
+
+## Peer check
+
+Every route, including pairing, refuses a connection whose source address is not a local address (loopback or private, as above) with `403 peer_not_local`. If the source address cannot be read, the request is refused. This is a second check beside the device token and the pinned certificate.
 
 ## Authentication of every other request
 
@@ -79,10 +95,12 @@ Authorization: Device <deviceId>:<token>
 { "files": [ { "name": "photo.jpg", "size": 2500000, "sha256": "<64 lower-case hex>" } ] }
 ```
 
-Response `201`: `{ "transferId": "...", "files": [ { "fileId": "...", "index": 0, "name": "photo.jpg", "size": 2500000 } ] }`.
+Response `202`: `{ "transferId": "...", "status": "awaiting_approval", "files": [ { "fileId": "...", "index": 0, "name": "photo.jpg", "size": 2500000 } ] }`.
 The laptop sanitises the name with the shared filename policy (`docs/security/filename-policy.md`). Invalid names return `400 invalid_file_name`.
 
-2. For each file, ask where to continue: `GET /lan/v1/transfers/{tid}/files/{fid}/offset` → `{ "bytesReceived": N }`.
+2. **The laptop user must approve the transfer.** Until then, chunk uploads return `403 awaiting_approval`. The phone polls `GET /lan/v1/transfers/{tid}` → `{ "transferId", "status" }` where `status` is `awaiting_approval`, `active`, `completed`, `cancelled` or `declined`. A request the laptop user does not answer within 5 minutes is declined. A declined transfer returns `400 transfer_declined` on upload.
+
+   Then, for each file, ask where to continue: `GET /lan/v1/transfers/{tid}/files/{fid}/offset` → `{ "bytesReceived": N }`.
 
 3. Send chunks in order: `PUT /lan/v1/transfers/{tid}/files/{fid}/chunks?offset=N` with `Content-Type: application/octet-stream`, a `Content-Length`, and the bytes.
    - `offset` must equal `bytesReceived`. Otherwise `409 offset_mismatch` with `{ "bytesReceived": M }`. Resend from M.
@@ -114,7 +132,7 @@ Symbolic links, directories, and files over 4 GiB cannot be offered.
 { "error": "<code>" }
 ```
 
-Codes include `unauthorized`, `not_found`, `offset_mismatch` (with `bytesReceived`), `chunk_too_large`, `length_required`, `range_not_satisfiable`, `checksum_mismatch`, `pairing_unavailable`, `pairing_locked`, `invalid_file_name`, `invalid_sha256`, `transfer_not_active`, `storage_error`.
+Codes include `unauthorized`, `not_found`, `offset_mismatch` (with `bytesReceived`), `chunk_too_large`, `length_required`, `range_not_satisfiable`, `checksum_mismatch`, `pairing_unavailable`, `pairing_locked`, `pairing_declined` (403), `awaiting_approval` (403), `transfer_declined` (400), `peer_not_local` (403), `not_listening` (503), `no_lan_address` (503), `invalid_file_name`, `invalid_sha256`, `transfer_not_active`, `storage_error`.
 
 ## Revocation
 
@@ -139,6 +157,7 @@ The laptop can revoke a device at any time. Its token stops working on the next 
 
 - Uploads are serialised through one lock. Several phones uploading at once wait for each other.
 - Only single-range downloads are supported.
-- The laptop listens on all interfaces. Windows Firewall must allow it on private networks; the app does not add the rule itself yet.
+- Windows Firewall: the app does not add an inbound rule itself, because that needs administrator rights. If the rule is missing, the Local network screen shows the exact `netsh` command to run. The check is read-only.
+- Every transfer still needs the laptop user to accept it, so a file cannot arrive unnoticed.
 - Network-level isolation (guest networks, "AP isolation") blocks the connection; the app reports this only as "cannot reach", not as a specific cause.
 - Not tested on physical hardware. See `docs/PHYSICAL_DEVICE_TESTING.md`.
