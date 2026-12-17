@@ -9,9 +9,9 @@ NEXORA is a cross-device ecosystem. It has four parts that work together:
 
 Files can move in two ways: through the NEXORA server, or directly over the local Wi-Fi between a phone and a laptop without the internet.
 
-**Status: development.** Server-mediated file transfer is implemented and covered by automated tests. Local network (LAN) transfer is implemented and covered by unit and loopback tests, but **it has not been tested between a physical phone and a physical laptop**. Nothing is deployed to production. See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for the detailed, dated status.
+**Status: development.** Server-mediated file transfer is implemented and covered by automated tests. Local network (LAN) transfer is implemented and covered by unit and loopback tests, but **it has not been tested between a physical phone and a physical laptop**. Nothing is deployed to production.
 
-> **Keep this file current.** Any change to a feature, screen, setup step or screenshot must update this README in the same pull request. See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for what works, what is tested, and what is not.
+> **Keep this file current.** Any change to a feature, screen, setup step or screenshot must update this README in the same pull request.
 
 ## Contents
 
@@ -29,8 +29,6 @@ Files can move in two ways: through the NEXORA server, or directly over the loca
 - [Requirements](#requirements)
 - [Setup](#setup)
 - [Tests](#tests)
-- [Documentation](#documentation)
-- [Not yet verified](#not-yet-verified)
 - [License](#license)
 
 ## Features
@@ -46,14 +44,13 @@ Files can move in two ways: through the NEXORA server, or directly over the loca
 | Pairing with the server | Pair a phone or laptop to your account with a single-use pairing token shown as a QR code | Implemented; e2e tests. Physical-device test not done |
 | Local network (LAN) | Phone ↔ laptop pairing and file transfer over Wi-Fi with no internet. HTTPS with a pinned certificate, a QR code or typed code to pair, and laptop approval for every pairing and every incoming transfer | Implemented; Rust and JVM tests on loopback and fakes. **Not tested on a physical phone and laptop** |
 | Pairing by code | On the phone, scan the LAN QR code, or paste the same code text when the camera cannot be used | Implemented (LAN pairing) |
-| Windows desktop | Login, pairing, file upload and download, transfer list, paired devices, local network screen, settings | Implemented. Not verified in the running Tauri window (see [Not yet verified](#not-yet-verified)) |
-| Android app | Sign in, server pairing by QR, chunked send and receive with resume and SHA-256, history, LAN nearby laptops | Implemented. Gradle results verified by CI; not installed and tested on a device |
+| Windows desktop | Login, pairing, file upload and download, transfer list, paired devices, local network screen, settings | Implemented. Not yet verified in the running Tauri window |
+| Android app | Sign in, server pairing by QR, chunked send and receive with resume and SHA-256, history, LAN nearby laptops | Implemented. Gradle results verified by CI. Installed and signed in on an emulator and a Motorola Edge 50 Pro (Android 16); LAN pairing and transfers not yet tested on a device |
 | Device Hub (Android) | Device model, compatibility registry and adapter interface | **Phase 1 only.** No real Bluetooth or wearable connections. No hardware adapter registered |
 | Samsung Health | Feasibility study and adapter design | **Design only.** No code, no SDK, no dependency added |
 | Fitbit, Garmin | Vendor research | **On hold.** No accounts or applications created |
 | Notification mirroring (Android) | Captures notifications in memory | **Stub.** Nothing is uploaded, stored or sent to Windows |
 
-The status of each item, with the evidence, is in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
 ## Screenshots
 
@@ -61,7 +58,7 @@ Captured on the development machine. They are not from a physical-device LAN tes
 
 | Android sign-in | Android Share (not paired) | Android file picker | Windows desktop, paired devices |
 |---|---|---|---|
-| ![Android sign-in form](docs/screenshots/android-signin-form.png) | ![Android Share screen, not yet paired](docs/screenshots/android-share-signed-in.png) | ![Android system file picker, empty](docs/screenshots/android-nearby-empty.png) | ![Desktop paired devices](docs/screenshots/desktop-paired-devices.png) |
+| ![Android sign-in form](images/screenshots/android-signin-form.png) | ![Android Share screen, not yet paired](images/screenshots/android-share-signed-in.png) | ![Android system file picker, empty](images/screenshots/android-nearby-empty.png) | ![Desktop paired devices](images/screenshots/desktop-paired-devices.png) |
 
 Notes on the captions:
 
@@ -82,8 +79,7 @@ Notes on the captions:
 ```
 
 - The **server** holds accounts, devices, paired clients, transfer sessions and telemetry. Files sent through the server are stored by the backend.
-- The **LAN** path never contacts the backend or the internet. Its protocol is described in [docs/LAN_PROTOCOL.md](docs/LAN_PROTOCOL.md).
-- More detail is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- The **LAN** path never contacts the backend or the internet.
 
 ## Backend API
 
@@ -100,7 +96,7 @@ The backend is in `backend/`. Routes are under the global prefix **`/api/v1`**. 
 | Notifications | `GET /notifications`, `PATCH /notifications/:id/read`, `POST /notifications/read-all` | Website |
 | Health | `GET /healthz`, `GET /readyz` | Operators |
 
-Swagger UI is served at **`/api/docs`** and the OpenAPI document at `/api/docs-json`. The full route list and schemas are in [docs/api/contract.md](docs/api/contract.md); [docs/API.md](docs/API.md) explains how to use them.
+Swagger UI is served at **`/api/docs`** and the OpenAPI document at `/api/docs-json`.
 
 **Two kinds of credential, not interchangeable:**
 
@@ -148,7 +144,7 @@ Sections in the sidebar (`desktop/src/components/Shell.tsx`):
 | **Local network** | Starts the LAN service, shows the LAN pairing QR code and typed code, lists approvals and incoming transfers, sends files to a paired phone, and shows a read-only firewall check |
 | **Settings** | API address, start with Windows (minimised to tray), removing this PC's stored credential |
 
-The desktop stores its credential in Windows Credential Manager (see [docs/security/desktop-credentials.md](docs/security/desktop-credentials.md)).
+The desktop stores its credential in Windows Credential Manager.
 
 The installer is not built yet. The project is configured for Tauri bundling (`npm run tauri:build`), but no installer has been built or tested.
 
@@ -167,7 +163,7 @@ The Android app is in `mobile-android/` (package `com.nexora.mobile`, minSdk 26,
 
 Sign-in is the first screen when there is no session. The emulator's default server address is `http://10.0.2.2:4000/api/v1` (the host machine from inside the emulator).
 
-Android implements a chunked send and receive engine with resume, SHA-256 checks before a file is complete, SAF file picking, MediaStore downloads, a foreground transfer service, and a job list with pause, resume and cancel. These are described in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). They have not been run on a device.
+Android implements a chunked send and receive engine with resume, SHA-256 checks before a file is complete, SAF file picking, MediaStore downloads, a foreground transfer service, and a job list with pause, resume and cancel. They have not been run on a device.
 
 ## Pairing
 
@@ -198,8 +194,6 @@ Rules that apply:
 - The phone pins the laptop's certificate fingerprint from the code. A mismatch stops the connection.
 - Phones and laptops must be on the same network. Windows Firewall must allow port **47823** on the private network. The app does not add this rule itself (that needs administrator rights). The Local network screen shows the `netsh` command to run.
 
-Details: [docs/LAN_PROTOCOL.md](docs/LAN_PROTOCOL.md).
-
 ## Local network transfer
 
 Implemented on the laptop (`desktop/src-tauri/src/lan/`) and on the phone (`mobile-android/app/src/main/java/com/nexora/mobile/lan/`). Summary of the protocol v1:
@@ -211,7 +205,7 @@ Implemented on the laptop (`desktop/src-tauri/src/lan/`) and on the phone (`mobi
 - **Limits:** 100 files per transfer, 4 GiB per file.
 - **Revocation:** the laptop can revoke a phone at any time. Its token stops working and its partial data is removed.
 
-Known limitations (from [docs/LAN_PROTOCOL.md](docs/LAN_PROTOCOL.md)):
+Known limitations:
 
 - Uploads are serialised through one lock, so several phones uploading at once wait for each other.
 - Only single-range downloads are supported.
@@ -223,7 +217,7 @@ Known limitations (from [docs/LAN_PROTOCOL.md](docs/LAN_PROTOCOL.md)):
 These are **not** working device integrations. What exists:
 
 - **Device Hub, Phase 1 (Android, `devicehub/`):** device model, a compatibility registry (SUPPORTED / PARTIAL / UNSUPPORTED with test levels), an adapter interface and a hub that isolates adapter errors. Covered by unit tests with fakes. **No hardware adapter is registered.** Bluetooth classic, BLE, GATT, audio profiles, Health Connect and Windows Bluetooth are not implemented.
-- **Samsung Health:** feasibility study and adapter design in [docs/VENDOR_API_COMPARISON.md](docs/VENDOR_API_COMPARISON.md). **Design only.** No SDK file, no dependency, no code. It needs the SDK file, a licence review and physical hardware, none of which is available yet. Nothing is tested on hardware.
+- **Samsung Health:** feasibility study and adapter design. **Design only.** No SDK file, no dependency, no code. It needs the SDK file, a licence review and physical hardware, none of which is available yet. Nothing is tested on hardware.
 - **Fitbit and Garmin:** **on hold.** Research notes only; no accounts, applications or integrations. The project's research notes say the legacy Fitbit Web API was turned off on 2 November 2026, so any Fitbit work would have to use the Google Health API. This is recorded from the vendor research and has not been independently checked.
 
 ## Repository layout
@@ -235,8 +229,7 @@ These are **not** working device integrations. What exists:
 | `desktop/` | Tauri 2 Windows app: React UI in `src/`, Rust core in `src-tauri/` |
 | `mobile-android/` | Kotlin and Jetpack Compose app (Gradle) |
 | `packages/shared-types/` | Shared TypeScript types, built before the backend |
-| `docs/` | Architecture, API, LAN protocol, testing, security, status and planning documents |
-| `docs/screenshots/` | Screenshots used in this README |
+| `images/screenshots/` | Screenshots used in this README |
 | `images/` | Design reference images (not used by the code) |
 | `.github/workflows/` | CI pipeline (`ci.yml`) |
 
@@ -329,31 +322,8 @@ Commands below match the scripts in `package.json` and the CI workflow.
 | Desktop Rust | `cargo test --lib --locked` in `desktop/src-tauri` | Includes LAN tests on loopback |
 | Android | `./gradlew testDebugUnitTest` in `mobile-android` | JVM tests, with a fake laptop for LAN |
 
-The counts and the dates of the last verified runs are in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). No test uses a physical phone, a real Wi-Fi network or Wi-Fi Direct.
+No test uses a physical phone, a real Wi-Fi network or Wi-Fi Direct.
 
-## Documentation
-
-- [Project status](docs/PROJECT_STATUS.md): what is implemented, tested, verified on hardware, and planned
-- [Architecture](docs/ARCHITECTURE.md)
-- [API guide](docs/API.md) and [full API contract](docs/api/contract.md)
-- [LAN protocol](docs/LAN_PROTOCOL.md)
-- [Testing](docs/TESTING.md) and [physical device testing](docs/PHYSICAL_DEVICE_TESTING.md)
-- [Device compatibility](docs/DEVICE_COMPATIBILITY.md) and [vendor API comparison](docs/VENDOR_API_COMPARISON.md)
-- [Local offline mode (planned)](docs/LOCAL_OFFLINE_MODE.md)
-- [Security](docs/SECURITY.md), [filename policy](docs/security/filename-policy.md), [desktop credentials](docs/security/desktop-credentials.md)
-- [Deployment](docs/DEPLOYMENT.md), [hosting comparison](docs/HOSTING_COMPARISON.md), [production readiness](docs/PRODUCTION_READINESS.md), [release checklist](docs/RELEASE_CHECKLIST.md)
-- [Changelog](CHANGELOG.md) and [contributing guide](CONTRIBUTING.md)
-
-## Not yet verified
-
-Stated plainly, so nobody assumes otherwise:
-
-- **No physical phone and laptop have been tested together.** LAN pairing, discovery (mDNS), approval, and transfers over Wi-Fi are verified only with loopback tests and fakes.
-- **Android** has not been installed and run on a device. Its Gradle build and unit tests run in CI.
-- **Windows desktop** has not been run in the Tauri window for the Local network screen. The installer has not been built.
-- **Server transfers over the internet** to a deployed backend have not been tested. Nothing is deployed.
-- **Android background work** (foreground service, process-death recovery, Android 15 time limit) is built but has not been run on a device.
-- **Notification mirroring**, realtime transfer events, Device Hub hardware adapters, Samsung Health, Fitbit and Garmin are not implemented, as described above.
 
 ## License
 
