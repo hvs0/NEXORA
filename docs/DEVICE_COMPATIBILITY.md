@@ -15,7 +15,7 @@ This page states what NEXORA is built for, what has been tested on real hardware
 | Device | Role | Status |
 |---|---|---|
 | Android phone (any model) | Android app | **not tested** on hardware. Emulator AVD `Pixel_7_API_36` exists locally but has not been booted for testing |
-| Windows laptop (any model) | desktop app | **not tested** on hardware; the Tauri bundle has not been built |
+| Windows laptop (any model) | desktop app | **not tested** on hardware; the Tauri bundle has not been built. The LAN server has run only on loopback in tests |
 | Smartwatches | wearable studio | **not supported**. The wearables page shows simulated telemetry only |
 | Headphones and earbuds | audio controls | **not supported** (no device protocol code) |
 | Android devices with notification mirroring | notification relay | **not supported**. The listener service is an in-memory stub |
@@ -30,7 +30,8 @@ No model, manufacturer or Android skin is claimed as compatible.
 | QR pairing | implemented, not device tested | implemented, not device tested | QR pairing uses the server |
 | File upload via server | implemented, not device tested | implemented, not device tested | needs internet |
 | File download via server | implemented, not device tested | implemented, not device tested | needs internet |
-| LAN / offline transfer | **planned** | **planned** | `docs/LOCAL_OFFLINE_MODE.md` |
+| LAN / offline transfer (Wi-Fi, no internet) | implemented, **local tests only** | implemented, **local tests only** | `docs/LAN_PROTOCOL.md`. Needs a two-device test below |
+| Discovery on the local network (NSD / mDNS) | implemented, not tested on a network | implemented, not tested on a network | discovery is a hint only; trust comes from pairing |
 | Wi-Fi Direct | **planned, research** | **planned, research** | hardware dependent |
 | BLE discovery and control | **planned, research** | **planned, research** | control messages only |
 | Notification mirroring | **stub** | not implemented | not functional end to end |
@@ -48,7 +49,23 @@ For each combination, record the device model, OS build, app version, date and r
 3. Transfer the same file laptop → phone.
 4. Interrupt the network during a 100 MB transfer; resume; verify.
 5. Repeat with a 1 GB file in both directions.
-6. Once LAN transfer exists: repeat 1–5 with Wi-Fi only, and with internet disabled.
+6. Repeat 1–5 over the LAN with Wi-Fi only, and with internet disabled (see the LAN checks below).
 7. Revoke the device on the laptop; confirm the phone is refused.
+
+LAN-specific checks (Wi-Fi only, internet off for the transfer):
+
+8. Pair by QR. Confirm the laptop shows the request and the phone waits until the laptop user confirms. Decline once and confirm the phone stops with a clear message.
+9. Confirm the fingerprint shown on the phone matches the laptop before confirming.
+10. Send a file phone to laptop. Confirm the laptop shows it as awaiting approval, nothing is stored before approval, and the SHA-256 check passes.
+11. Download a file laptop to phone. Confirm the SHA-256 check passes and the file appears under Downloads/NEXORA.
+12. Pause and resume a 100 MB transfer. Turn Wi-Fi off mid-transfer, turn it on, and confirm the transfer resumes from the stored offset.
+13. Force-stop the app during a transfer. Reopen it and confirm the job shows as interrupted and can resume.
+14. Lock the screen during a transfer. Confirm the notification keeps updating, the transfer continues or pauses with a clear state, and nothing is reported as done before verification.
+15. Check that the laptop firewall rule is missing and the Local network screen shows it. Add the rule with the shown command, then confirm pairing works.
+16. Run two phones at once and confirm each one only sees its own transfers.
+17. Restart the laptop app during a transfer. Confirm the transfer resumes after the phone retries.
+18. Confirm the laptop is not reachable from a different network (guest or mobile data).
+
+Record the device model, Android and Windows versions, the app build and the result for each step in `docs/TESTING.md`.
 
 Until these are run, do not describe pairing or transfer as device-verified.

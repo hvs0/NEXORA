@@ -94,7 +94,7 @@ Wi-Fi Direct gives a direct link when no shared network exists. Android supports
 | Corrupted or altered file | SHA-256 over the whole file before promotion |
 | Brute-forcing pairing | Rate limit and single-use secret |
 
-The LAN server must not accept traffic from the internet. **Design intent:** bind to private-network interfaces only and have the desktop app prompt for the firewall rule. **Current implementation:** the server listens on `0.0.0.0:47823` and does not yet filter by interface, and no firewall rule is added automatically. Every request still needs a device token, but this is a known gap; see `docs/LAN_PROTOCOL.md`.
+The LAN server must not accept traffic from the internet. **Design intent:** bind to private-network interfaces only and have the desktop app prompt for the firewall rule. **Current implementation:** the server binds only to loopback and private-network addresses (never `0.0.0.0`), re-checks interfaces every 10 seconds, and refuses non-local peers. Every request needs a device token, pairing needs confirmation on the laptop, and every transfer needs approval there. The Windows Firewall rule is not added automatically; the app shows the command. See `docs/LAN_PROTOCOL.md`.
 
 ## 9. Known limits
 
