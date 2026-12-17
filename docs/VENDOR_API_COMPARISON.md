@@ -164,6 +164,44 @@ No PoC code has been written. It would add a binary dependency that CI cannot bu
 
 ---
 
+## 2A-1. Samsung adapter: design (not implemented)
+
+Status: **design only.** No code, no SDK file, no dependency added. Nothing here is verified on hardware.
+
+### Dependency and licence (open)
+- Artifact: `samsung-health-data-api.aar`, v1.1.0, 1.78 MB, from Samsung's developer site (link on the [process page](https://developer.samsung.com/health/data/process.html)).
+- **Not yet obtained.** The download route requires a Samsung sign-in. The owner will download the file manually. No account has been created or used by NEXORA.
+- **Licence:** the terms for this SDK were not stated on the pages read. Only general "Samsung Developer Terms" and an "Open Source License" link were seen. Before the file is committed to the repository, the licence must be read and must permit redistribution. If it does not, the file stays outside the repository and the build fetches it from the owner's machine only.
+- **Checksum and source:** to be recorded (SHA-256 and the download URL) once the file is provided.
+- **Consequence for CI:** the adapter cannot compile without the AAR. The adapter is therefore kept out of the default build, behind a Gradle property and a runtime feature flag. CI must still pass without the file.
+
+### Hardware prerequisites (none present now)
+| Item | Required | Present |
+|---|---|---|
+| Android phone | Android 10 (API 29) or later, not an emulator | **No** |
+| Samsung Health app on the phone | version 6.30.2 or later | **No** |
+| Developer mode in Samsung Health | enabled per Samsung's steps | **No** |
+| Galaxy Watch | Galaxy Watch4 or later, paired to the phone | **No** |
+| Java | 17 or later (build) | Not checked |
+
+### Adapter shape (proposed, not built)
+- Implements the existing Phase 1 `DeviceAdapter` contract. Category: `SMARTWATCH` (through the phone-side store).
+- Read-only. Writes are out of scope, since they need an access code from partnership.
+- Metrics: sleep and heart-rate history through Read. Steps only through Aggregate, in a separate step.
+- Consent: a separate permission and a separate in-app switch for each category (sleep, heart rate, steps). A category is requested only when the user turns it on.
+- Storage: local only for this phase. Nothing leaves the phone. No backend upload.
+- Errors surfaced as `UnavailableReason`: missing permission, Samsung Health missing or too old, developer mode off, SDK error. No placeholder values.
+- Timestamps: not documented by Samsung. The adapter must not assume a time zone or offset until verified on hardware.
+- Battery: not requested in this phase (not documented as readable).
+
+### Verification plan once the prerequisites are met
+1. Record device model, Android version, Samsung Health version, watch model, and developer-mode status.
+2. Grant each permission and check the result. Check denial and revocation.
+3. Read sleep and heart-rate history for a known period, and compare against the Samsung Health app's own display.
+4. Check step aggregates against the same app.
+5. Record timestamp and offset fields, and check behaviour across a time zone change.
+6. Only then move a result from "unverified" to "physically tested".
+
 ## 2B. Samsung-specific open questions for Samsung
 
 Ask only after you approve. These are the questions not answered by the docs:

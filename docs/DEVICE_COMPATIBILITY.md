@@ -56,6 +56,18 @@ Source of truth in code: `mobile-android/app/src/main/java/com/nexora/mobile/dev
 
 No row has been physically tested. Bluetooth hardware has not been tested by anyone on this project.
 
+## Samsung Health prerequisites (not present; no physical testing done)
+
+| Prerequisite | Needed | Status |
+|---|---|---|
+| Android phone, Android 10+ | yes | **not available** |
+| Samsung Health 6.30.2+ with developer mode | yes | **not available** |
+| Galaxy Watch4+ paired to that phone | yes | **not available** |
+| SDK file `samsung-health-data-api.aar` v1.1.0 | yes | **not obtained** (owner to download) |
+| SDK licence checked for redistribution | yes | **not checked** |
+
+No Samsung Health feature is physically tested. No compatibility is claimed for any Samsung model.
+
 ## Physical test matrix to complete
 
 For each combination, record the device model, OS build, app version, date and result in `docs/TESTING.md`.
